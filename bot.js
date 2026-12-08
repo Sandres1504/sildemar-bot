@@ -696,6 +696,14 @@ function respuestaSaludo(nombre) {
            `Si no sabes algún dato, escríbeme los que tengas.`;
 }
 
+function esSaludoCliente(texto) {
+    const normalizado = normalizarFrase(texto);
+    return /^(?:buenos?\s+dias?|buenas?\s+tardes?|buenas?\s+noches?|hola+|hey+|buenas?|que\s+tal|como\s+esta(?:s)?|saludos?)$/i
+        .test(normalizado) ||
+        /^(?:buenos?\s+dias?|buenas?\s+tardes?|buenas?\s+noches?|hola+|hey+|buenas?|saludos?)\s+(?:hermano|amigo|amiga|senor|senora|cliente)(?:[,.! ]*)$/i
+        .test(normalizado);
+}
+
 function respuestaGracias() {
     return `¡Con gusto! 🙌 Cualquier cosa que necesites, aquí estamos.\n\n` +
            `Recuerda nuestro catálogo:\n${CONFIG.catalogo}`;
@@ -728,6 +736,50 @@ function detectarSeguimientoProducto(texto) {
     }
 
     return null;
+}
+
+function detectarPreguntasProducto(texto) {
+    const t = normalizarFrase(texto);
+    const preguntas = [];
+
+    if (/\b(marca|fabricante|quien lo fabrica|de que marca)\b/.test(t)) {
+        preguntas.push('marca');
+    }
+    if (/\b(precio|cuanto|cuesta|vale|sale|costo|a como)\b/.test(t)) {
+        preguntas.push('precio');
+    }
+    if (/\b(stock|disponible|disponibilidad|existencia|hay|queda|quedan|tienen)\b/.test(t)) {
+        preguntas.push('disponibilidad');
+    }
+
+    return preguntas;
+}
+
+function respuestaPreguntaProducto(productos, preguntas, tasa) {
+    if (!productos?.length || !preguntas?.length) return '';
+
+    const respuestas = productos.map((producto, index) => {
+        const lineas = [];
+        if (productos.length > 1) lineas.push(`*${index + 1}. ${producto.nombre_producto}*`);
+        if (preguntas.includes('marca')) {
+            lineas.push(`Marca: ${producto.marca_repuesto || 'No especificada en inventario'}`);
+        }
+        if (preguntas.includes('precio')) {
+            const precio = parseFloat(producto.precio);
+            lineas.push(Number.isFinite(precio)
+                ? `Precio: $${precio.toFixed(2)} (Bs ${(precio * tasa).toFixed(2)})`
+                : 'Precio: No especificado en inventario');
+        }
+        if (preguntas.includes('disponibilidad')) {
+            lineas.push(`Disponibilidad: ${producto.stock_actual > 0 ? `hay ${producto.stock_actual}` : 'sin stock'}`);
+        }
+        return lineas.join('\n');
+    });
+
+    const cierre = productos.length === 1
+        ? '\n\n¿Quieres que te lo separe?'
+        : '\n\n¿Cuál opción te interesa?';
+    return `${respuestas.join('\n\n')}${cierre}`;
 }
 
 function respuestaSeguimiento(sesion, tipo, tasa) {
@@ -876,6 +928,14 @@ function detectarSeleccion(texto) {
     const ordinales = { 'primero': 1, 'segundo': 2, 'tercero': 3, 'cuarto': 4, 'quinto': 5 };
     for (const [palabra, num] of Object.entries(ordinales)) {
         if (t.includes(palabra)) return { tipo: 'numero', valor: num };
+    }
+
+    if (/\b(?:dame|quiero|me llevo|me quedo con|separa|aparta|anota)\b/.test(t) &&
+        /\b(?:ese|esa|eso|el|la|mismo|misma|ahi|que tienes|que mostraste)\b/.test(t)) {
+        return { tipo: 'primero' };
+    }
+    if (/^(?:ese|esa|eso|esos|esas|ese mismo|esa misma|el que tienes|la que tienes|el de ahi|la de ahi)\b/.test(t)) {
+        return { tipo: 'primero' };
     }
 
     const matchDe = t.match(/(?:el|la)\s+de\s+(.+)/);
@@ -1860,9 +1920,6 @@ async function procesarMensaje(sock, msg) {
                 });
                 return;
             }
-            await sock.sendMessage(jid, {
-                text: `Entendí: “${texto}”`
-            });
         } catch (error) {
             console.error('No se pudo transcribir el audio:', error.message);
             await registrarErrorSinInterrumpir(jid, 'Audio_Transcripcion', error.message, error.stack);
@@ -2079,6 +2136,20 @@ async function procesarMensaje(sock, msg) {
         return;
     }
 
+    if (sesion) {
+        const preguntasProducto = detectarPreguntasProducto(texto);
+        const productosContexto = ['resultados', 'seleccion_adicional'].includes(sesion.etapa)
+            ? sesion.productos
+            : sesion.producto ? [sesion.producto] : [];
+        if (preguntasProducto.length > 0 && productosContexto?.length > 0) {
+            const tasa = preguntasProducto.includes('precio') ? await obtenerTasa() : 1;
+            await sock.sendMessage(jid, {
+                text: respuestaPreguntaProducto(productosContexto, preguntasProducto, tasa)
+            });
+            return;
+        }
+    }
+
     if (sesion?.etapa && sesion.etapa !== 'resultados') {
         const manejado = await procesarFlujoPedido(sock, jid, texto, ubicacion, sesion);
         if (manejado) return;
@@ -2154,6 +2225,13 @@ async function procesarMensaje(sock, msg) {
                 text: 'No pude comunicar la consulta a ventas en este momento. Por favor, vuelve a intentarlo o contacta directamente a la tienda.'
             });
         }
+        return;
+    }
+
+    if (esSaludoCliente(texto) && !sesion) {
+        const respuesta = respuestaSaludo(pushName);
+        geminiService.guardarRespuesta(jid, respuesta);
+        await sock.sendMessage(jid, { text: respuesta });
         return;
     }
 
@@ -2539,7 +2617,11 @@ module.exports = {
     respuestaHorario,
     respuestaPedirProducto,
     respuestaSeguimiento,
+    detectarPreguntasProducto,
+    respuestaPreguntaProducto,
+    detectarSeleccion,
     detectarConsultaProductoRapida,
     limpiarTranscripcion,
+    esSaludoCliente,
     rastrearMensajesSalientes
 };

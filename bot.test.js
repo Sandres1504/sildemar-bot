@@ -13,7 +13,11 @@ const {
     respuestaPedirProducto,
     rastrearMensajesSalientes,
     detectarConsultaProductoRapida,
-    limpiarTranscripcion
+    detectarPreguntasProducto,
+    respuestaPreguntaProducto,
+    detectarSeleccion,
+    limpiarTranscripcion,
+    esSaludoCliente
 } = require('./bot');
 
 test('detects Cashea questions, opt-out requests, and sales hesitation', () => {
@@ -174,6 +178,34 @@ test('detects obvious product searches before calling Gemini', () => {
     assert.equal(detectarConsultaProductoRapida('Hola'), false);
     assert.equal(detectarConsultaProductoRapida('¿Cuál es la ubicación?'), false);
     assert.equal(detectarConsultaProductoRapida('¿Ya llegó mi pedido?'), false);
+});
+
+test('recognizes natural voice greetings as conversation greetings', () => {
+    assert.equal(esSaludoCliente('Buenos días'), true);
+    assert.equal(esSaludoCliente('Buenas tardes hermano'), true);
+    assert.equal(esSaludoCliente('Hola'), true);
+    assert.equal(esSaludoCliente('Mozo delantero Aveo'), false);
+});
+
+test('answers brand and price follow-ups from the products already shown', () => {
+    const preguntas = detectarPreguntasProducto('Hermano, ¿qué marca es esa? ¿Y en cuánto me sale?');
+    const respuesta = respuestaPreguntaProducto([{
+        nombre_producto: 'Mozo delantero',
+        marca_repuesto: 'ACDelco',
+        precio: '25.50',
+        stock_actual: 4
+    }], preguntas, 40);
+
+    assert.deepEqual(preguntas, ['marca', 'precio']);
+    assert.match(respuesta, /Marca: ACDelco/);
+    assert.match(respuesta, /Precio: \$25\.50 \(Bs 1020\.00\)/);
+    assert.doesNotMatch(respuesta, /opciones que encontramos/i);
+});
+
+test('understands natural requests to select a product already shown', () => {
+    assert.deepEqual(detectarSeleccion('Dale pues, hermano, dame ese que tienes ahí, pues'), { tipo: 'primero' });
+    assert.deepEqual(detectarSeleccion('Me quedo con ese mismo'), { tipo: 'primero' });
+    assert.equal(detectarSeleccion('¿Qué marca es esa?'), null);
 });
 
 test('bot-generated outgoing messages do not activate human mode', async () => {

@@ -29,6 +29,8 @@ detección de intenciones como respaldo.
 - **Búsqueda rápida**: las consultas claras de repuestos se buscan directamente
   en el inventario antes de consultar a Gemini, y usan una búsqueda amplia si
   la coincidencia estricta no encuentra resultados.
+- **Seguimiento contextual**: responde preguntas de marca, precio y stock sobre
+  los productos que ya mostró, y entiende solicitudes naturales para elegir uno.
 - **Filtros de mensajes**: ignora grupos, listas de precios, mensajes vacíos y
   mensajes propios del negocio.
 
