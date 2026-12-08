@@ -146,6 +146,19 @@ test('transcribes audio through Gemini using inline audio data', async () => {
     assert.equal(request.contents[0].parts[0].inlineData.data, 'base64-audio');
 });
 
+test('normalizes Gemini JSON transcription responses', async () => {
+    const service = new GeminiService({
+        async generateContent() {
+            return { response: { text: () => '{"texto":"Mozo delantero para Aveo 2012"}' } };
+        }
+    });
+
+    assert.equal(
+        await service.transcribirAudio('base64-audio', 'audio/ogg; codecs=opus'),
+        'Mozo delantero para Aveo 2012'
+    );
+});
+
 test('detects obvious product searches before calling Gemini', () => {
     assert.equal(detectarConsultaProductoRapida('Necesito un filtro de aceite'), true);
     assert.equal(detectarConsultaProductoRapida('Busco amortiguador para Aveo 2012'), true);
