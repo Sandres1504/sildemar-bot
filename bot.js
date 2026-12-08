@@ -179,29 +179,61 @@ class GeminiService {
             throw error;
         }
 
-        const modelo = this.modelProvider
-            ? await this.modelProvider()
-            : this.model;
-        if (!modelo) throw new Error('No se pudo crear el modelo de Gemini.');
+        const mimeAudio = String(mimeType || 'audio/ogg')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+        let ultimoError = null;
 
-        const resultado = await modelo.generateContent({
-            contents: [{
-                role: 'user',
-                parts: [
-                    {
-                        inlineData: {
-                            mimeType,
-                            data: audioBase64
-                        }
-                    },
-                    {
-                        text: 'Transcribe exactamente el audio en español venezolano. Devuelve únicamente el texto hablado, sin explicaciones ni etiquetas.'
-                    }
-                ]
-            }]
-        });
+        for (let intento = 0; intento < 2; intento++) {
+            try {
+                const modelo = this.modelProvider
+                    ? await this.modelProvider()
+                    : this.model;
+                if (!modelo) throw new Error('No se pudo crear el modelo de Gemini.');
 
-        return String(resultado.response.text() || '').trim();
+                const resultado = await modelo.generateContent({
+                    contents: [{
+                        role: 'user',
+                        parts: [
+                            {
+                                inlineData: {
+                                    mimeType: mimeAudio,
+                                    data: audioBase64
+                                }
+                            },
+                            {
+                                text: 'Transcribe exactamente el audio en español venezolano. Devuelve únicamente el texto hablado, sin explicaciones, comillas ni etiquetas.'
+                            }
+                        ]
+                    }]
+                });
+
+                let texto = String(resultado.response.text() || '').trim()
+                    .replace(/^```(?:json|text)?\s*|\s*```$/g, '')
+                    .trim();
+                if (texto.startsWith('{') && texto.endsWith('}')) {
+                    try {
+                        const objeto = JSON.parse(texto);
+                        texto = typeof objeto.texto === 'string'
+                            ? objeto.texto
+                            : typeof objeto.transcripcion === 'string'
+                                ? objeto.transcripcion
+                                : texto;
+                    } catch {}
+                }
+                return texto.replace(/^"(.*)"$/, '$1').trim();
+            } catch (error) {
+                ultimoError = error;
+                const status = Number(error?.status || error?.statusCode || error?.response?.status);
+                const temporal = status === 429 || status === 500 || status === 503 ||
+                    /RESOURCE_EXHAUSTED|temporarily|overloaded|unavailable/i.test(String(error?.message || ''));
+                if (!temporal || intento === 1) throw error;
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
+        }
+
+        throw ultimoError;
     }
 
     async generarRespuesta(mensajeCliente, jid) {
@@ -1176,7 +1208,10 @@ async function descargarYTranscribirAudio(sock, msg, mensaje) {
         chunks.push(chunk);
     }
 
-    const mimeType = mensaje.audioMessage.mimetype ||
+    const mimeType = (String(mensaje.audioMessage.mimetype || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase()) ||
         (mensaje.audioMessage.seconds > 0 ? 'audio/ogg' : 'audio/mpeg');
     const audioBase64 = Buffer.concat(chunks).toString('base64');
     if (!audioBase64) throw new Error('No se pudo descargar el audio.');
