@@ -12,7 +12,8 @@ const {
     respuestaSaludo,
     respuestaPedirProducto,
     rastrearMensajesSalientes,
-    detectarConsultaProductoRapida
+    detectarConsultaProductoRapida,
+    limpiarTranscripcion
 } = require('./bot');
 
 test('detects Cashea questions, opt-out requests, and sales hesitation', () => {
@@ -124,9 +125,17 @@ test('removes conversational wording while retaining the requested part and vehi
 
 test('greeting discloses AI identity and product guide asks for vehicle details', () => {
     assert.match(respuestaSaludo('Ana'), /inteligencia artificial/i);
-    assert.match(respuestaSaludo('Ana'), /Pieza[\s\S]*Marca[\s\S]*Modelo[\s\S]*Año/i);
-    assert.match(respuestaSaludo('Ana'), /Ejemplo/);
-    assert.match(respuestaPedirProducto(), /Pieza[\s\S]*Marca[\s\S]*Modelo[\s\S]*Año/i);
+    assert.doesNotMatch(respuestaSaludo('Ana'), /\|/);
+    assert.match(respuestaSaludo('Ana'), /Mozo delantero Aveo/i);
+    assert.match(respuestaPedirProducto(), /Mozo delantero Aveo/i);
+});
+
+test('cleans JSON accidentally returned by the audio model', () => {
+    assert.equal(
+        limpiarTranscripcion('{"accion":"buscar_producto","producto":"mozo delantero","vehiculo":"Aveo"}'),
+        'mozo delantero Aveo'
+    );
+    assert.equal(limpiarTranscripcion('"Mozo delantero Aveo"'), 'Mozo delantero Aveo');
 });
 
 test('transcribes audio through Gemini using inline audio data', async () => {

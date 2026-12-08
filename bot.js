@@ -187,8 +187,16 @@ class GeminiService {
 
         for (let intento = 0; intento < 2; intento++) {
             try {
-                const modelo = this.modelProvider
-                    ? await this.modelProvider()
+                const modelo = genAI
+                    ? genAI.getGenerativeModel({
+                        model: 'gemini-3.5-flash-lite',
+                        systemInstruction: 'Eres un transcriptor. Transcribe únicamente el español hablado en el audio. No clasifiques ni inventes datos.',
+                        generationConfig: {
+                            temperature: 0,
+                            maxOutputTokens: 256,
+                            responseMimeType: 'text/plain'
+                        }
+                    })
                     : this.model;
                 if (!modelo) throw new Error('No se pudo crear el modelo de Gemini.');
 
@@ -683,8 +691,8 @@ function respuestaUbicacion() {
 function respuestaSaludo(nombre) {
     return `¡Hola ${nombre}! 👋 Soy la inteligencia artificial de *${CONFIG.nombre}*.\n\n` +
            `Para buscar un repuesto, escribe:\n` +
-           `Pieza\nMarca\nModelo\nAño\n\n` +
-           `Ejemplo:\nFiltro de aceite\nToyota\nCorolla\n2015\n\n` +
+           `Repuesto y vehículo en una sola frase.\n\n` +
+           `Ejemplos:\nMozo delantero Aveo\nFiltro de aceite Toyota Corolla 2015\n\n` +
            `Si no sabes algún dato, escríbeme los que tengas.`;
 }
 
@@ -701,8 +709,8 @@ function respuestaHorario() {
 }
 
 function respuestaPedirProducto() {
-    return `Escribe así:\nPieza\nMarca\nModelo\nAño\n\n` +
-           `Ejemplo:\nAmortiguador\nChevrolet\nAveo\n2012`;
+    return `Escribe el repuesto y el vehículo en una sola frase.\n\n` +
+           `Ejemplos:\nMozo delantero Aveo\nFiltro de aceite Toyota Corolla 2015`;
 }
 
 // ============================================================
@@ -1216,10 +1224,33 @@ async function descargarYTranscribirAudio(sock, msg, mensaje) {
     const audioBase64 = Buffer.concat(chunks).toString('base64');
     if (!audioBase64) throw new Error('No se pudo descargar el audio.');
 
-    await sock.sendMessage(msg.key.remoteJid, {
-        text: '🎙️ Estoy escuchando tu nota de voz y transcribiéndola...'
-    });
     return geminiService.transcribirAudio(audioBase64, mimeType);
+}
+
+function limpiarTranscripcion(textoTranscrito) {
+    let texto = String(textoTranscrito || '').trim();
+    if (!texto) return '';
+
+    texto = texto
+        .replace(/^```(?:json|text)?\s*|\s*```$/g, '')
+        .replace(/^["']|["']$/g, '')
+        .trim();
+
+    if (texto.startsWith('{') && texto.endsWith('}')) {
+        try {
+            const objeto = JSON.parse(texto);
+            if (typeof objeto.producto === 'string') {
+                const vehiculo = typeof objeto.vehiculo === 'string'
+                    ? objeto.vehiculo
+                    : '';
+                return [objeto.producto, vehiculo].filter(Boolean).join(' ').trim();
+            }
+            if (typeof objeto.texto === 'string') return objeto.texto.trim();
+            if (typeof objeto.transcripcion === 'string') return objeto.transcripcion.trim();
+        } catch {}
+    }
+
+    return texto;
 }
 
 function rastrearMensajesSalientes(sock) {
@@ -1822,7 +1853,7 @@ async function procesarMensaje(sock, msg) {
 
     if (mensaje?.audioMessage) {
         try {
-            texto = await descargarYTranscribirAudio(sock, msg, mensaje);
+            texto = limpiarTranscripcion(await descargarYTranscribirAudio(sock, msg, mensaje));
             if (!texto) {
                 await sock.sendMessage(jid, {
                     text: 'No pude escuchar claramente el audio. Escríbeme la pieza y los datos del vehículo.'
@@ -2509,5 +2540,6 @@ module.exports = {
     respuestaPedirProducto,
     respuestaSeguimiento,
     detectarConsultaProductoRapida,
+    limpiarTranscripcion,
     rastrearMensajesSalientes
 };
