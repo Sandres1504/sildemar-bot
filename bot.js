@@ -189,8 +189,8 @@ class GeminiService {
         const historial = [...this.obtenerHistorial(jid)];
         if (historial[0]?.role === 'model') historial.shift();
 
-        const maxIntentos = 3;
-        const delaysMs = [800, 2000, 4000];
+        const maxIntentos = 2;
+        const delaysMs = [300, 900];
         let ultimoError = null;
 
         for (let intento = 0; intento < maxIntentos; intento++) {
@@ -617,15 +617,11 @@ function respuestaUbicacion() {
 }
 
 function respuestaSaludo(nombre) {
-    return `¡Hola ${nombre}! 👋 Soy la asistente de inteligencia artificial de *${CONFIG.nombre}*.\n\n` +
-           `Puedo ayudarte a buscar repuestos en nuestro inventario. Para encontrar la opción correcta, envíame:\n` +
-           `• El nombre de la pieza.\n` +
-           `• Marca, modelo y año del vehículo.\n` +
-           `• Si lo tienes: motor, medida o código del repuesto.\n\n` +
-           `*Ejemplo:* “Busco un amortiguador delantero para Chevrolet Aveo 2012, motor 1.6”.\n` +
-           `Si no sabes algún dato, dime lo que tengas y te preguntaré lo necesario. La compatibilidad se confirma con los datos del inventario.\n\n` +
-           `📍 Ubicación: ${CONFIG.ubicacion}\n` +
-           `🛒 Catálogo: ${CONFIG.catalogo}`;
+    return `¡Hola ${nombre}! 👋 Soy la inteligencia artificial de *${CONFIG.nombre}*.\n\n` +
+           `Para buscar un repuesto, escribe:\n` +
+           `*Pieza | Marca | Modelo | Año*\n\n` +
+           `Ejemplo: *Filtro de aceite | Toyota | Corolla | 2015*\n\n` +
+           `Si no sabes algún dato, escríbeme los que tengas.`;
 }
 
 function respuestaGracias() {
@@ -641,10 +637,8 @@ function respuestaHorario() {
 }
 
 function respuestaPedirProducto() {
-    return `¡Claro! 😊 Para buscarlo mejor, escríbeme el *nombre del repuesto* y los datos del vehículo: *marca, modelo y año*.\n` +
-           `Si aplica, agrega también el motor, la medida o el código que aparece en la pieza.\n\n` +
-           `*Ejemplo:* _“Busco filtro de aceite para Toyota Corolla 2015, motor 1.8”_.\n` +
-           `Si no sabes todos los datos, envíame los que tengas.`;
+    return `Escribe así:\n*Pieza | Marca | Modelo | Año*\n\n` +
+           `Ejemplo: *Amortiguador | Chevrolet | Aveo | 2012*`;
 }
 
 // ============================================================
@@ -692,6 +686,31 @@ function esAnioVehiculo(palabra) {
     if (!/^\d{4}$/.test(palabra)) return false;
     const n = parseInt(palabra, 10);
     return n >= 1900 && n <= 2099;
+}
+
+function detectarConsultaProductoRapida(texto) {
+    const normalizado = normalizarFrase(texto);
+    if (!normalizado || detectarIntencion(texto) || detectarConsultaEncargo(texto)) return false;
+    if (/\b(cashea|ubicaci|direccion|donde queda|horario|gracias|hola|buenos?|buenas?)\b/i.test(normalizado)) {
+        if (!/\b(busco|necesito|tienen|hay|precio|disponible|repuesto|pieza)\b/i.test(normalizado)) {
+            return false;
+        }
+    }
+
+    if (esCodigoProducto(texto)) return true;
+
+    const repuestos = [
+        'amortiguador', 'aceite', 'bujia', 'bujias', 'filtro', 'correa',
+        'pastilla', 'balata', 'bombin', 'embrague', 'bateria', 'alternador',
+        'arranque', 'radiador', 'termostato', 'sensor', 'reten', 'rodamiento',
+        'empacadura', 'junta', 'eje', 'cruceta', 'brazo', 'rotula', 'terminal',
+        'bomba', 'motor', 'carburador', 'guaya', 'suspension', 'manguera',
+        'kit', 'repuesto', 'pieza'
+    ];
+    if (repuestos.some((repuesto) => normalizado.includes(repuesto))) return true;
+
+    return /\b(busco|necesito|tienen|hay|precio|disponible)\b/.test(normalizado) &&
+        prepararConsultaProducto(texto).length >= 2;
 }
 
 function prepararConsultaProducto(texto) {
@@ -919,7 +938,7 @@ function escaparLike(valor) {
     return String(valor || '').replace(/[\\%_]/g, '\\$&');
 }
 
-function puntuarProducto(producto, palabrasRepuesto, palabrasVehiculo) {
+function puntuarProducto(producto, palabrasRepuesto, palabrasVehiculo, exigirVehiculo = true) {
     const nombre = sinAcentos(producto.nombre_producto).toUpperCase();
     const codigo = sinAcentos(producto.codigo).toUpperCase();
     const marcaRepuesto = sinAcentos(producto.marca_repuesto).toUpperCase();
@@ -936,7 +955,7 @@ function puntuarProducto(producto, palabrasRepuesto, palabrasVehiculo) {
     for (const palabra of palabrasVehiculo) {
         const p = sinAcentos(palabra).toUpperCase();
         if (vehiculo.includes(p)) puntos += 20;
-        else return -1; // No recomendar una pieza si el vehículo explícito no coincide.
+        else if (exigirVehiculo) return -1;
     }
     if (Number(producto.stock_actual) > 0) puntos += 2;
     return puntos;
@@ -1003,18 +1022,50 @@ async function buscarProductos(mensajeCliente, detalleConsulta = null) {
             LIMIT 150
         `;
         const candidatos = await querySegura(sql, parametros);
-        if (!candidatos.length) return [];
+        if (candidatos.length) {
+            const filtrados = candidatos
+                .map(producto => ({
+                    producto,
+                    puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo)
+                }))
+                .filter(item => item.puntos >= 0)
+                .sort((a, b) => b.puntos - a.puntos ||
+                    String(a.producto.nombre_producto || '').localeCompare(String(b.producto.nombre_producto || ''), 'es'));
 
-        const filtrados = candidatos
+            if (filtrados.length) {
+                return filtrados.slice(0, 3).map(item => item.producto);
+            }
+        }
+
+        const condicionesAmplias = [];
+        const parametrosAmplios = [];
+        for (const palabra of palabrasProducto) {
+            const like = `%${escaparLike(palabra.replace(/-/g, ''))}%`;
+            condicionesAmplias.push('(nombre_producto LIKE ? OR codigo LIKE ? OR marca_repuesto LIKE ?)');
+            parametrosAmplios.push(like, like, like);
+        }
+        if (condicionesAmplias.length === 0) return [];
+
+        const candidatosAmplios = await querySegura(
+            `SELECT id_producto, codigo, nombre_producto, marca_repuesto, marca_carro,
+                    modelo_vehiculo, ano, precio, stock_actual
+             FROM producto
+             WHERE (${condicionesAmplias.join(' OR ')})
+               AND stock_actual > 0
+             LIMIT 150`,
+            parametrosAmplios
+        );
+
+        const clasificados = candidatosAmplios
             .map(producto => ({
                 producto,
-                puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo)
+                puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo, false)
             }))
-            .filter(item => item.puntos >= 0)
+            .filter(item => item.puntos > 0)
             .sort((a, b) => b.puntos - a.puntos ||
                 String(a.producto.nombre_producto || '').localeCompare(String(b.producto.nombre_producto || ''), 'es'));
 
-        return filtrados.slice(0, 3).map(item => item.producto);
+        return clasificados.slice(0, 3).map(item => item.producto);
     } catch (error) {
         console.error('Error buscando productos:', error.message);
         return [];
@@ -1957,6 +2008,23 @@ async function procesarMensaje(sock, msg) {
         return;
     }
 
+    if (detectarConsultaProductoRapida(texto)) {
+        const productos = await buscarProductos(texto);
+        if (productos.length > 0) {
+            const tasa = await obtenerTasa();
+            guardarSesion(jid, {
+                etapa: 'resultados',
+                productos,
+                nombreWhatsApp: pushName,
+                telefono: numeroCliente
+            });
+            const respuestaRapida = formatearProductos(productos, tasa);
+            geminiService.guardarRespuesta(jid, respuestaRapida);
+            await sock.sendMessage(jid, { text: respuestaRapida });
+            return;
+        }
+    }
+
     if (geminiService.model) {
         let decision;
         try {
@@ -2322,5 +2390,6 @@ module.exports = {
     respuestaHorario,
     respuestaPedirProducto,
     respuestaSeguimiento,
+    detectarConsultaProductoRapida,
     rastrearMensajesSalientes
 };

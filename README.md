@@ -23,7 +23,10 @@ detección de intenciones como respaldo.
   para reforzar las instrucciones de Gemini. Solo se guardan categorías y
   contadores; no se guardan conversaciones ni datos de clientes para este fin.
 - **Bienvenida guiada**: se identifica como IA y explica cómo pedir un repuesto
-  con marca, modelo, año y, cuando aplique, motor, medida o código.
+  con el formato simple `Pieza | Marca | Modelo | Año`.
+- **Búsqueda rápida**: las consultas claras de repuestos se buscan directamente
+  en el inventario antes de consultar a Gemini, y usan una búsqueda amplia si
+  la coincidencia estricta no encuentra resultados.
 - **Filtros de mensajes**: ignora grupos, listas de precios, mensajes vacíos y
   mensajes propios del negocio.
 
