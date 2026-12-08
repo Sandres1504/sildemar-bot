@@ -23,7 +23,7 @@ detección de intenciones como respaldo.
   para reforzar las instrucciones de Gemini. Solo se guardan categorías y
   contadores; no se guardan conversaciones ni datos de clientes para este fin.
 - **Bienvenida guiada**: se identifica como IA y explica cómo pedir un repuesto
-  con datos separados por líneas: pieza, marca, modelo y año.
+  con una frase natural como `Mozo delantero Aveo`.
 - **Notas de voz**: descarga y transcribe audios con Gemini; luego procesa la
   transcripción como si hubiera sido escrita.
 - **Búsqueda rápida**: las consultas claras de repuestos se buscan directamente
