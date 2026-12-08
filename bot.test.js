@@ -5,6 +5,7 @@ const {
     construirPromptGemini,
     respuestaErrorGemini,
     prepararConsultaProducto,
+    detectarIntencion,
     detectarConsultaCashea,
     respuestaCashea,
     detectarSolicitudNoContacto,
@@ -16,6 +17,8 @@ const {
     detectarPreguntasProducto,
     respuestaPreguntaProducto,
     detectarSeleccion,
+    detectarSolicitudUbicacion,
+    extraerCantidadSolicitada,
     limpiarTranscripcion,
     esSaludoCliente
 } = require('./bot');
@@ -172,6 +175,24 @@ test('normalizes Gemini JSON transcription responses', async () => {
     );
 });
 
+test('retries temporary audio transcription failures', async () => {
+    let attempts = 0;
+    const service = new GeminiService({
+        async generateContent() {
+            attempts++;
+            if (attempts === 1) {
+                const error = new Error('temporarily unavailable');
+                error.status = 503;
+                throw error;
+            }
+            return { response: { text: () => '¿Me pasas la ubicación?' } };
+        }
+    });
+
+    assert.equal(await service.transcribirAudio('base64-audio', 'audio/ogg'), '¿Me pasas la ubicación?');
+    assert.equal(attempts, 2);
+});
+
 test('detects obvious product searches before calling Gemini', () => {
     assert.equal(detectarConsultaProductoRapida('Necesito un filtro de aceite'), true);
     assert.equal(detectarConsultaProductoRapida('Busco amortiguador para Aveo 2012'), true);
@@ -206,6 +227,27 @@ test('understands natural requests to select a product already shown', () => {
     assert.deepEqual(detectarSeleccion('Dale pues, hermano, dame ese que tienes ahí, pues'), { tipo: 'primero' });
     assert.deepEqual(detectarSeleccion('Me quedo con ese mismo'), { tipo: 'primero' });
     assert.equal(detectarSeleccion('¿Qué marca es esa?'), null);
+});
+
+test('understands a quantity combined with a store-location request', () => {
+    const audioTranscript = 'Pásame dos y la ubicación';
+
+    assert.equal(detectarSolicitudUbicacion(audioTranscript), true);
+    assert.equal(extraerCantidadSolicitada(audioTranscript), 2);
+    assert.equal(extraerCantidadSolicitada('Dame 3 unidades, por favor'), 3);
+    assert.equal(extraerCantidadSolicitada('un par y me pasas la ubicación'), 2);
+    assert.equal(detectarSolicitudUbicacion('Me puede dar dos y la ubicación'), true);
+    assert.equal(extraerCantidadSolicitada('Me puede dar dos y la ubicación'), 2);
+    assert.equal(extraerCantidadSolicitada('¿Qué marca es esa?'), null);
+});
+
+test('recognizes common customer requests consistently for typed or transcribed messages', () => {
+    assert.equal(detectarIntencion('¿Hasta qué hora trabajan?'), 'horario');
+    assert.equal(detectarIntencion('Me pasas el catálogo'), 'catalogo');
+    assert.equal(detectarIntencion('¿Cuál es su teléfono?'), 'telefono');
+    assert.equal(detectarIntencion('¿Cómo se pide?'), 'ayuda');
+    assert.equal(detectarSolicitudUbicacion('¿Dónde queda la tienda?'), true);
+    assert.equal(detectarSolicitudUbicacion('Mi ubicación es en la avenida principal'), false);
 });
 
 test('bot-generated outgoing messages do not activate human mode', async () => {
