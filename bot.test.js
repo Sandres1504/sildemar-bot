@@ -8,7 +8,10 @@ const {
     detectarConsultaCashea,
     respuestaCashea,
     detectarSolicitudNoContacto,
-    detectarDudaCompra
+    detectarDudaCompra,
+    respuestaSaludo,
+    respuestaPedirProducto,
+    rastrearMensajesSalientes
 } = require('./bot');
 
 test('detects Cashea questions, opt-out requests, and sales hesitation', () => {
@@ -116,4 +119,34 @@ test('removes conversational wording while retaining the requested part and vehi
         ['EMPACADURA', 'HYUNDAI', 'ACCENT']
     );
     assert.deepEqual(prepararConsultaProducto('¿Precio?'), []);
+});
+
+test('greeting discloses AI identity and product guide asks for vehicle details', () => {
+    assert.match(respuestaSaludo('Ana'), /inteligencia artificial/i);
+    assert.match(respuestaSaludo('Ana'), /marca, modelo y año/i);
+    assert.match(respuestaSaludo('Ana'), /Ejemplo/);
+    assert.match(respuestaPedirProducto(), /código/i);
+    assert.match(respuestaPedirProducto(), /motor/i);
+});
+
+test('bot-generated outgoing messages do not activate human mode', async () => {
+    let outgoingDetectedAsBot = false;
+    const sock = {
+        async sendMessage(jid, content) {
+            outgoingDetectedAsBot = esMensajeDelBot({
+                key: { id: 'bot-message-1', remoteJid: jid },
+                message: { conversation: content.text }
+            });
+            return { key: { id: 'bot-message-1' } };
+        }
+    };
+    const esMensajeDelBot = rastrearMensajesSalientes(sock);
+
+    await sock.sendMessage('cliente@s.whatsapp.net', { text: 'Hola, soy la IA.' });
+
+    assert.equal(outgoingDetectedAsBot, true);
+    assert.equal(esMensajeDelBot({
+        key: { id: 'manual-message-1', remoteJid: 'cliente@s.whatsapp.net' },
+        message: { conversation: 'Respondió una persona.' }
+    }), false);
 });

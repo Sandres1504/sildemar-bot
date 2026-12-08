@@ -12,7 +12,9 @@ const {
     normalizarNumeroWhatsApp,
     registrarFeedbackIA,
     obtenerFeedbackIA,
-    registrarMensajeGerencia
+    registrarMensajeGerencia,
+    registrarError,
+    obtenerEstadisticas
 } = require('../whatsapp-service');
 
 test('crea las tablas auxiliares de WhatsApp si aún no existen', async () => {
@@ -23,10 +25,11 @@ test('crea las tablas auxiliares de WhatsApp si aún no existen', async () => {
         }
     });
 
-    assert.equal(statements.length, 4);
+    assert.equal(statements.length, 5);
     assert.match(statements[0], /CREATE TABLE IF NOT EXISTS whatsapp_solicitudes/);
     assert.match(statements[1], /CREATE TABLE IF NOT EXISTS whatsapp_notificaciones/);
     assert.match(statements[3], /CREATE TABLE IF NOT EXISTS whatsapp_ia_feedback/);
+    assert.match(statements[4], /CREATE TABLE IF NOT EXISTS whatsapp_errores/);
 });
 
 test('normaliza los contactos locales a JID de WhatsApp con código de país', () => {
@@ -80,6 +83,30 @@ test('rechaza un contacto de gerencia inválido', () => {
 test('normalizes the optional owner phone used by administrative commands', () => {
     assert.equal(obtenerTelefonoDueno({ OWNER_PHONE: '04121234567' }), '584121234567');
     assert.equal(obtenerTelefonoDueno({}), null);
+});
+
+test('exposes logging and stats functions required by bot error handling', async () => {
+
+    let insert;
+    await registrarError({
+        async execute(sql, parametros) {
+            insert = { sql, parametros };
+        }
+    }, '584121234567@s.whatsapp.net', 'Gemini_Error', 'falló', 'stack');
+    assert.match(insert.sql, /INSERT INTO whatsapp_errores/);
+    assert.deepEqual(insert.parametros, [
+        '584121234567@s.whatsapp.net',
+        'Gemini_Error',
+        'falló',
+        'stack'
+    ]);
+
+    const estadisticas = await obtenerEstadisticas({
+        async execute() {
+            return [[{ total: 3 }]];
+        }
+    });
+    assert.deepEqual(estadisticas, { consultas: 3, pedidos: 3, errores: 3 });
 });
 
 test('busca una respuesta citada solo entre las notificaciones de ese gerente', async () => {

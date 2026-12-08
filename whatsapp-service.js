@@ -110,6 +110,17 @@ async function asegurarTablasWhatsApp(pool) {
                 ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    await pool.execute(`
+        CREATE TABLE IF NOT EXISTS whatsapp_errores (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            client_jid VARCHAR(191) NULL,
+            categoria VARCHAR(64) NOT NULL,
+            mensaje LONGTEXT NOT NULL,
+            stack LONGTEXT NULL,
+            creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_whatsapp_errores_creado (creado_en)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 }
 
 async function registrarFeedbackIA(pool, categoria) {
@@ -461,6 +472,44 @@ async function cancelarNotificacionesCliente(pool, clientJid) {
     return result.affectedRows;
 }
 
+async function registrarError(pool, clientJid, categoria, mensaje, stack = null) {
+    if (!pool) throw new Error('La conexión con MySQL no está disponible para registrar el error.');
+    await pool.execute(
+        `INSERT INTO whatsapp_errores (client_jid, categoria, mensaje, stack)
+         VALUES (?, ?, ?, ?)`,
+        [
+            clientJid || null,
+            String(categoria || 'Error').slice(0, 64),
+            String(mensaje || 'Error desconocido'),
+            stack ? String(stack) : null
+        ]
+    );
+}
+
+async function obtenerEstadisticas(pool) {
+    if (!pool) throw new Error('La conexión con MySQL no está disponible.');
+    const [[consultas], [pedidos], [errores]] = await Promise.all([
+        pool.execute(
+            `SELECT COUNT(*) AS total FROM whatsapp_notificaciones
+             WHERE tipo = 'consulta' AND estado IN ('pendiente', 'enviada')`
+        ),
+        pool.execute(
+            `SELECT COUNT(*) AS total FROM whatsapp_solicitudes w
+             INNER JOIN solicitud s ON s.id_solicitud = w.id_solicitud
+             WHERE w.origen = 'whatsapp' AND s.estado = 'Pendiente'`
+        ),
+        pool.execute(
+            `SELECT COUNT(*) AS total FROM whatsapp_errores
+             WHERE creado_en >= NOW() - INTERVAL 24 HOUR`
+        )
+    ]);
+    return {
+        consultas: Number(consultas[0]?.total || 0),
+        pedidos: Number(pedidos[0]?.total || 0),
+        errores: Number(errores[0]?.total || 0)
+    };
+}
+
 module.exports = {
     asegurarTablasWhatsApp,
     buscarClientePorTelefono,
@@ -478,5 +527,7 @@ module.exports = {
     registrarFeedbackIA,
     obtenerFeedbackIA,
     CATEGORIAS_FEEDBACK_IA,
-    cancelarNotificacionesCliente
+    cancelarNotificacionesCliente,
+    registrarError,
+    obtenerEstadisticas
 };
