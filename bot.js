@@ -1,7 +1,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, initAuthCreds, BufferJSON, proto } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, initAuthCreds, BufferJSON, proto, downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
 const mysql = require('mysql2/promise');
@@ -170,6 +170,38 @@ class GeminiService {
 
     guardarRespuesta(jid, respuesta) {
         this.guardarMensaje(jid, 'model', respuesta);
+    }
+
+    async transcribirAudio(audioBase64, mimeType = 'audio/ogg') {
+        if (!this.model && !this.modelProvider) {
+            const error = new Error('GEMINI_API_KEY no está configurada');
+            error.code = 'GEMINI_API_KEY_MISSING';
+            throw error;
+        }
+
+        const modelo = this.modelProvider
+            ? await this.modelProvider()
+            : this.model;
+        if (!modelo) throw new Error('No se pudo crear el modelo de Gemini.');
+
+        const resultado = await modelo.generateContent({
+            contents: [{
+                role: 'user',
+                parts: [
+                    {
+                        inlineData: {
+                            mimeType,
+                            data: audioBase64
+                        }
+                    },
+                    {
+                        text: 'Transcribe exactamente el audio en español venezolano. Devuelve únicamente el texto hablado, sin explicaciones ni etiquetas.'
+                    }
+                ]
+            }]
+        });
+
+        return String(resultado.response.text() || '').trim();
     }
 
     async generarRespuesta(mensajeCliente, jid) {
@@ -619,8 +651,8 @@ function respuestaUbicacion() {
 function respuestaSaludo(nombre) {
     return `¡Hola ${nombre}! 👋 Soy la inteligencia artificial de *${CONFIG.nombre}*.\n\n` +
            `Para buscar un repuesto, escribe:\n` +
-           `*Pieza | Marca | Modelo | Año*\n\n` +
-           `Ejemplo: *Filtro de aceite | Toyota | Corolla | 2015*\n\n` +
+           `Pieza\nMarca\nModelo\nAño\n\n` +
+           `Ejemplo:\nFiltro de aceite\nToyota\nCorolla\n2015\n\n` +
            `Si no sabes algún dato, escríbeme los que tengas.`;
 }
 
@@ -637,8 +669,8 @@ function respuestaHorario() {
 }
 
 function respuestaPedirProducto() {
-    return `Escribe así:\n*Pieza | Marca | Modelo | Año*\n\n` +
-           `Ejemplo: *Amortiguador | Chevrolet | Aveo | 2012*`;
+    return `Escribe así:\nPieza\nMarca\nModelo\nAño\n\n` +
+           `Ejemplo:\nAmortiguador\nChevrolet\nAveo\n2012`;
 }
 
 // ============================================================
@@ -1124,6 +1156,35 @@ function extraerTexto(mensaje) {
         mensaje.listResponseMessage?.singleSelectReply?.selectedRowId ||
         mensaje.templateButtonReplyMessage?.selectedId ||
         '';
+}
+
+async function descargarYTranscribirAudio(sock, msg, mensaje) {
+    if (!mensaje?.audioMessage) return '';
+
+    if (!geminiService.model && !geminiService.modelProvider) {
+        throw new Error('GEMINI_API_KEY no está configurada');
+    }
+
+    const stream = await downloadContentFromMessage(mensaje.audioMessage, 'audio');
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of stream) {
+        total += chunk.length;
+        if (total > 15 * 1024 * 1024) {
+            throw new Error('El audio excede el límite de 15 MB.');
+        }
+        chunks.push(chunk);
+    }
+
+    const mimeType = mensaje.audioMessage.mimetype ||
+        (mensaje.audioMessage.seconds > 0 ? 'audio/ogg' : 'audio/mpeg');
+    const audioBase64 = Buffer.concat(chunks).toString('base64');
+    if (!audioBase64) throw new Error('No se pudo descargar el audio.');
+
+    await sock.sendMessage(msg.key.remoteJid, {
+        text: '🎙️ Estoy escuchando tu nota de voz y transcribiéndola...'
+    });
+    return geminiService.transcribirAudio(audioBase64, mimeType);
 }
 
 function rastrearMensajesSalientes(sock) {
@@ -1720,9 +1781,31 @@ async function procesarMensaje(sock, msg) {
     if (!jid || esMensajeDeGrupo(jid)) return;
 
     const mensaje = desenvolverMensaje(msg.message);
-    const texto = extraerTexto(mensaje);
+    let texto = extraerTexto(mensaje);
     const ubicacion = extraerUbicacion(msg.message);
     const jidAlternativo = msg.key.remoteJidAlt;
+
+    if (mensaje?.audioMessage) {
+        try {
+            texto = await descargarYTranscribirAudio(sock, msg, mensaje);
+            if (!texto) {
+                await sock.sendMessage(jid, {
+                    text: 'No pude escuchar claramente el audio. Escríbeme la pieza y los datos del vehículo.'
+                });
+                return;
+            }
+            await sock.sendMessage(jid, {
+                text: `Entendí: “${texto}”`
+            });
+        } catch (error) {
+            console.error('No se pudo transcribir el audio:', error.message);
+            await registrarErrorSinInterrumpir(jid, 'Audio_Transcripcion', error.message, error.stack);
+            await sock.sendMessage(jid, {
+                text: 'No pude transcribir el audio en este momento. Escríbeme el repuesto y el vehículo como texto.'
+            });
+            return;
+        }
+    }
 
     if (esJidDueno(jid, jidAlternativo)) {
         const t = texto.trim().toLowerCase();
