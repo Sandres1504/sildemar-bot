@@ -124,9 +124,26 @@ test('removes conversational wording while retaining the requested part and vehi
 
 test('greeting discloses AI identity and product guide asks for vehicle details', () => {
     assert.match(respuestaSaludo('Ana'), /inteligencia artificial/i);
-    assert.match(respuestaSaludo('Ana'), /Marca.*Modelo.*Año/i);
+    assert.match(respuestaSaludo('Ana'), /Pieza[\s\S]*Marca[\s\S]*Modelo[\s\S]*Año/i);
     assert.match(respuestaSaludo('Ana'), /Ejemplo/);
-    assert.match(respuestaPedirProducto(), /Pieza.*Marca.*Modelo.*Año/i);
+    assert.match(respuestaPedirProducto(), /Pieza[\s\S]*Marca[\s\S]*Modelo[\s\S]*Año/i);
+});
+
+test('transcribes audio through Gemini using inline audio data', async () => {
+    let request;
+    const model = {
+        async generateContent(payload) {
+            request = payload;
+            return { response: { text: () => 'Busco filtro de aceite para Toyota Corolla 2015' } };
+        }
+    };
+    const service = new GeminiService(model);
+
+    const transcription = await service.transcribirAudio('base64-audio', 'audio/ogg');
+
+    assert.equal(transcription, 'Busco filtro de aceite para Toyota Corolla 2015');
+    assert.equal(request.contents[0].parts[0].inlineData.mimeType, 'audio/ogg');
+    assert.equal(request.contents[0].parts[0].inlineData.data, 'base64-audio');
 });
 
 test('detects obvious product searches before calling Gemini', () => {
