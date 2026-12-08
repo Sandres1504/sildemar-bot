@@ -86,6 +86,7 @@ Si el cliente pregunta por el estado de un pedido/encargo ya realizado (ej. "¿y
 
 Para seguimientos, recupera el repuesto y vehículo del historial. Completa "producto" con los repuestos solicitados separados por comas si son varios. Completa "vehiculo" con marca/modelo/año si se conocen; usa cadena vacía si no se conocen.
 Si el cliente pregunta por "aceites" o "bujes", busca en el inventario como "aceite" o "buje" en singular.
+No confundas una pieza completa con uno de sus componentes: "meseta completa" no es lo mismo que "buje de meseta" o "muñón de meseta". Si el cliente corrige la pieza ("solo la meseta"), descarta las opciones anteriores y busca de nuevo esa pieza, conservando el vehículo si ya se conoce.
 Si el cliente duda o dice que lo verá después, ofrece una sola ayuda concreta para avanzar (por ejemplo, aclarar precio, compatibilidad o entrega), sin insistir ni crear urgencia. Si rechaza o pide que no le contacten, respétalo y no intentes cerrar la venta.
 Los mensajes pueden venir de una transcripción de audio: interpreta frases coloquiales, errores menores y cantidades expresadas con palabras. Nunca repitas la consulta con fórmulas como "Entendí: ...".
 Si un mensaje combina peticiones (por ejemplo, cantidad y ubicación), responde cada parte que puedas resolver con información confirmada, sin descartar ninguna ni perder el paso actual del pedido.
@@ -343,6 +344,20 @@ function estaEnModoHumano(jid) {
 
 function guardarSesion(jid, sesion) {
     userSessions.set(jid, { ...sesion, timestamp: Date.now() });
+}
+
+function actualizarSesionResultados(sesion, productos, consulta) {
+    const esAdicional = Boolean(sesion &&
+        (sesion.etapa === 'seleccion_adicional' || sesion.productoAdicional));
+    const actualizada = {
+        ...(sesion || {}),
+        etapa: esAdicional ? 'seleccion_adicional' : 'resultados',
+        productos,
+        busquedaProducto: consulta,
+        productoAdicional: esAdicional
+    };
+    delete actualizada.producto;
+    return actualizada;
 }
 
 function obtenerSesion(jid) {
@@ -860,7 +875,7 @@ function detectarConsultaProductoRapida(texto) {
         'arranque', 'radiador', 'termostato', 'sensor', 'reten', 'rodamiento',
         'empacadura', 'junta', 'eje', 'cruceta', 'brazo', 'rotula', 'terminal',
         'bomba', 'motor', 'carburador', 'guaya', 'suspension', 'manguera',
-        'kit', 'repuesto', 'pieza'
+        'kit', 'repuesto', 'pieza', 'meseta', 'muñon', 'munon'
     ];
     if (repuestos.some((repuesto) => normalizado.includes(repuesto))) return true;
 
@@ -878,7 +893,8 @@ function prepararConsultaProducto(texto) {
         'FAVOR', 'BUENAS', 'BUENOS', 'DIAS', 'TARDES', 'NOCHES', 'HOLA',
         'SALUDOS', 'GRACIAS', 'BUENO', 'OK', 'MUCHAS', 'MIL', 'AGRADECE',
         'AGRADEZCO', 'DIA', 'TENDRAN', 'TENDRA', 'MANEJAN', 'MANEJA',
-        'VENDEN', 'ALGUN', 'ALGUNA', 'ALGUNO', 'QUISIERA', 'SABER', 'INFORMACION', 'TIPO'
+        'VENDEN', 'ALGUN', 'ALGUNA', 'ALGUNO', 'QUISIERA', 'SABER', 'INFORMACION', 'TIPO',
+        'SOLO', 'SOLAMENTE', 'UNICAMENTE', 'MISMO', 'MISMA', 'ESO', 'ESE', 'ESA'
     ]);
     const limpio = limpiarTexto(texto).toUpperCase();
     const normalizado = limpio
@@ -895,7 +911,7 @@ function filtrarProductosPorConsulta(productos, productoSolicitado, vehiculoSoli
 
     if (palabrasProducto.length === 0) return [];
 
-    return productos.filter(producto => {
+    const coincidencias = productos.filter(producto => {
         const textoProducto = sinAcentos([
             producto.nombre_producto,
             producto.marca_repuesto,
@@ -915,6 +931,31 @@ function filtrarProductosPorConsulta(productos, productoSolicitado, vehiculoSoli
 
         return coincideRepuesto && coincideVehiculo;
     });
+
+    return filtrarComponentesNoSolicitados(coincidencias, palabrasProducto);
+}
+
+function filtrarComponentesNoSolicitados(productos, palabrasProducto) {
+    const solicitaMeseta = palabrasProducto.some(palabra =>
+        sinAcentos(palabra).toUpperCase() === 'MESETA'
+    );
+    const solicitaComponente = palabrasProducto.some(palabra =>
+        ['BUJE', 'BUJES', 'MUNON'].includes(sinAcentos(palabra).toUpperCase())
+    );
+    if (!solicitaMeseta || solicitaComponente) return productos;
+
+    return productos.filter(producto => {
+        const nombre = sinAcentos(producto.nombre_producto).toUpperCase();
+        return /\bMESETA\b/.test(nombre) && !/\b(?:BUJE|MUNON)\b/.test(nombre);
+    });
+}
+
+function extraerConsultaCorregida(texto) {
+    const limpio = limpiarTexto(texto);
+    const coincidencia = limpio.match(/\b(?:solo|solamente|unicamente)\s+(?:(?:el|la|los|las)\s+)?(.+)$/i);
+    if (!coincidencia) return '';
+    const consulta = coincidencia[1].trim();
+    return prepararConsultaProducto(consulta).length > 0 ? consulta : '';
 }
 
 // CORRECCIÓN DEL EXTRACTOR DE VEHÍCULO Y EXPRESIÓN REGULAR
@@ -1186,7 +1227,8 @@ async function buscarProductos(mensajeCliente, detalleConsulta = null) {
         `;
         const candidatos = await querySegura(sql, parametros);
         if (candidatos.length) {
-            const filtrados = candidatos
+            const candidatosSemanticos = filtrarComponentesNoSolicitados(candidatos, palabrasProducto);
+            const filtrados = candidatosSemanticos
                 .map(producto => ({
                     producto,
                     puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo)
@@ -1219,7 +1261,7 @@ async function buscarProductos(mensajeCliente, detalleConsulta = null) {
             parametrosAmplios
         );
 
-        const clasificados = candidatosAmplios
+        const clasificados = filtrarComponentesNoSolicitados(candidatosAmplios, palabrasProducto)
             .map(producto => ({
                 producto,
                 puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo, false)
@@ -2272,6 +2314,58 @@ async function procesarMensaje(sock, msg) {
         }
     }
 
+    const consultaCorregida = extraerConsultaCorregida(texto);
+    if (sesion && consultaCorregida &&
+        ['resultados', 'seleccion_adicional', 'cantidad'].includes(sesion.etapa)) {
+        const productoReferencia = sesion.producto || sesion.productos?.[0];
+        const vehiculo = extraerVehiculoExplicito(consultaCorregida) || [
+            productoReferencia?.marca_carro,
+            productoReferencia?.modelo_vehiculo,
+            productoReferencia?.ano
+        ].filter(Boolean).join(' ');
+        const productos = await buscarProductos(
+            [consultaCorregida, vehiculo].filter(Boolean).join(' '),
+            { producto: consultaCorregida, vehiculo }
+        );
+        const sesionActualizada = actualizarSesionResultados(sesion, productos, consultaCorregida);
+        sesionActualizada.nombreWhatsApp = pushName;
+        sesionActualizada.telefono = numeroCliente;
+        guardarSesion(jid, sesionActualizada);
+
+        if (productos.length > 0) {
+            const tasa = await obtenerTasa();
+            await sock.sendMessage(jid, {
+                text: formatearProductos(productos, tasa)
+            });
+            return;
+        }
+
+        const referencia = `CONS-${Date.now().toString(36).toUpperCase()}`;
+        const consulta = [consultaCorregida, vehiculo].filter(Boolean).join(' ');
+        const advertenciaSustitucion = normalizarFrase(consultaCorregida).includes('meseta')
+            ? ' No voy a sustituirla por un buje de meseta.'
+            : ' No voy a sustituirla por una pieza distinta.';
+        try {
+            await notificarProductoNoDisponible(sock, {
+                jid,
+                nombre: pushName,
+                telefono: numeroCliente,
+                referencia
+            }, consulta, msg);
+            await sock.sendMessage(jid, {
+                text: `No encontré *${consultaCorregida}* para ${vehiculo || 'ese vehículo'} en el inventario. ` +
+                    `${advertenciaSustitucion} Envié la consulta a ventas para confirmarlo. Referencia: ${referencia}.`
+            });
+        } catch (error) {
+            console.error(`No se pudo remitir la corrección ${referencia} a gerencia:`, error.message);
+            await sock.sendMessage(jid, {
+                text: `No encontré *${consultaCorregida}* para ${vehiculo || 'ese vehículo'} en el inventario; ` +
+                    `${advertenciaSustitucion.trim()} Puedes volver a escribir qué pieza buscas.`
+            });
+        }
+        return;
+    }
+
     if (detectarConsultaEncargo(texto)) {
         const referencia = `ENC-${Date.now().toString(36).toUpperCase()}`;
         const detalle = [
@@ -2318,14 +2412,18 @@ async function procesarMensaje(sock, msg) {
 
     if (detectarConsultaProductoRapida(texto)) {
         const productos = await buscarProductos(texto);
+        if (sesion && ['resultados', 'seleccion_adicional', 'cantidad'].includes(sesion.etapa)) {
+            const sesionActualizada = actualizarSesionResultados(sesion, productos, texto);
+            Object.assign(sesion, sesionActualizada);
+            guardarSesion(jid, sesionActualizada);
+        }
         if (productos.length > 0) {
             const tasa = await obtenerTasa();
-            guardarSesion(jid, {
-                etapa: 'resultados',
-                productos,
+            guardarSesion(jid, actualizarSesionResultados({
+                ...(sesion || {}),
                 nombreWhatsApp: pushName,
                 telefono: numeroCliente
-            });
+            }, productos, texto));
             const respuestaRapida = formatearProductos(productos, tasa);
             geminiService.guardarRespuesta(jid, respuestaRapida);
             await sock.sendMessage(jid, { text: respuestaRapida });
@@ -2433,12 +2531,11 @@ async function procesarMensaje(sock, msg) {
                         await sock.sendMessage(jid, { text: respuesta });
                     }
 
-                    guardarSesion(jid, {
-                        etapa: 'resultados',
-                        productos: todosLosProductos,
+                    guardarSesion(jid, actualizarSesionResultados({
+                        ...(sesion || {}),
                         nombreWhatsApp: pushName,
                         telefono: numeroCliente
-                    });
+                    }, todosLosProductos, productosSolicitados.join(', ')));
                     return;
                 }
 
@@ -2511,12 +2608,11 @@ async function procesarMensaje(sock, msg) {
             const productos = await buscarProductos(texto);
             if (productos.length > 0) {
                 const tasa = await obtenerTasa();
-                guardarSesion(jid, {
-                    etapa: 'resultados',
-                    productos,
+                guardarSesion(jid, actualizarSesionResultados({
+                    ...(sesion || {}),
                     nombreWhatsApp: pushName,
                     telefono: numeroCliente
-                });
+                }, productos, texto));
                 await sock.sendMessage(jid, { text: formatearProductos(productos, tasa) });
                 return;
             }
@@ -2697,6 +2793,9 @@ module.exports = {
     respuestaErrorGemini,
     prepararConsultaProducto,
     filtrarProductosPorConsulta,
+    filtrarComponentesNoSolicitados,
+    extraerConsultaCorregida,
+    actualizarSesionResultados,
     detectarConsultaEncargo,
     detectarConsultaCashea,
     respuestaCashea,

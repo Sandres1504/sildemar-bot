@@ -5,6 +5,8 @@ const {
     construirPromptGemini,
     respuestaErrorGemini,
     prepararConsultaProducto,
+    filtrarProductosPorConsulta,
+    extraerConsultaCorregida,
     detectarIntencion,
     detectarConsultaCashea,
     respuestaCashea,
@@ -19,6 +21,7 @@ const {
     detectarSeleccion,
     detectarSolicitudUbicacion,
     extraerCantidadSolicitada,
+    actualizarSesionResultados,
     limpiarTranscripcion,
     esSaludoCliente
 } = require('./bot');
@@ -128,6 +131,50 @@ test('removes conversational wording while retaining the requested part and vehi
         ['EMPACADURA', 'HYUNDAI', 'ACCENT']
     );
     assert.deepEqual(prepararConsultaProducto('¿Precio?'), []);
+});
+
+test('does not present meseta bushings or muñones as the complete meseta', () => {
+    const inventory = [
+        { nombre_producto: 'BUJE MESETA GRANDE AVEO', marca_carro: 'CHEVROLET', modelo_vehiculo: 'AVEO' },
+        { nombre_producto: 'MUÑON MESETA AVEO MOTRO', marca_carro: 'CHEVROLET', modelo_vehiculo: 'AVEO' },
+        { nombre_producto: 'MESETA COMPLETA AVEO', marca_carro: 'CHEVROLET', modelo_vehiculo: 'AVEO' }
+    ];
+
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'meseta completa', 'Aveo').map(({ nombre_producto }) => nombre_producto),
+        ['MESETA COMPLETA AVEO']
+    );
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'meseta', 'Aveo').map(({ nombre_producto }) => nombre_producto),
+        ['MESETA COMPLETA AVEO']
+    );
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'buje meseta', 'Aveo').map(({ nombre_producto }) => nombre_producto),
+        ['BUJE MESETA GRANDE AVEO']
+    );
+});
+
+test('extracts a corrected product request instead of reusing the previous option', () => {
+    assert.equal(extraerConsultaCorregida('Solo la meseta'), 'meseta');
+    assert.equal(extraerConsultaCorregida('Quiero solo la meseta completa Aveo'), 'meseta completa Aveo');
+    assert.equal(extraerConsultaCorregida('Dame ese mismo'), '');
+    assert.equal(detectarConsultaProductoRapida('Solo la meseta'), true);
+    assert.equal(detectarSeleccion('Solo la meseta'), null);
+});
+
+test('replacing search results clears the old selection and preserves an additional-item cart', () => {
+    const updated = actualizarSesionResultados({
+        etapa: 'cantidad',
+        producto: { nombre_producto: 'BUJE MESETA' },
+        productoAdicional: true,
+        carrito: [{ nombre_producto: 'Filtro de aceite' }]
+    }, [], 'meseta');
+
+    assert.equal(updated.etapa, 'seleccion_adicional');
+    assert.deepEqual(updated.productos, []);
+    assert.equal(updated.producto, undefined);
+    assert.equal(updated.busquedaProducto, 'meseta');
+    assert.equal(updated.carrito.length, 1);
 });
 
 test('greeting discloses AI identity and product guide asks for vehicle details', () => {
