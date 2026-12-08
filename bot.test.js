@@ -11,7 +11,8 @@ const {
     detectarDudaCompra,
     respuestaSaludo,
     respuestaPedirProducto,
-    rastrearMensajesSalientes
+    rastrearMensajesSalientes,
+    detectarConsultaProductoRapida
 } = require('./bot');
 
 test('detects Cashea questions, opt-out requests, and sales hesitation', () => {
@@ -123,10 +124,17 @@ test('removes conversational wording while retaining the requested part and vehi
 
 test('greeting discloses AI identity and product guide asks for vehicle details', () => {
     assert.match(respuestaSaludo('Ana'), /inteligencia artificial/i);
-    assert.match(respuestaSaludo('Ana'), /marca, modelo y año/i);
+    assert.match(respuestaSaludo('Ana'), /Marca.*Modelo.*Año/i);
     assert.match(respuestaSaludo('Ana'), /Ejemplo/);
-    assert.match(respuestaPedirProducto(), /código/i);
-    assert.match(respuestaPedirProducto(), /motor/i);
+    assert.match(respuestaPedirProducto(), /Pieza.*Marca.*Modelo.*Año/i);
+});
+
+test('detects obvious product searches before calling Gemini', () => {
+    assert.equal(detectarConsultaProductoRapida('Necesito un filtro de aceite'), true);
+    assert.equal(detectarConsultaProductoRapida('Busco amortiguador para Aveo 2012'), true);
+    assert.equal(detectarConsultaProductoRapida('Hola'), false);
+    assert.equal(detectarConsultaProductoRapida('¿Cuál es la ubicación?'), false);
+    assert.equal(detectarConsultaProductoRapida('¿Ya llegó mi pedido?'), false);
 });
 
 test('bot-generated outgoing messages do not activate human mode', async () => {
