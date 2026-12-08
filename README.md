@@ -12,6 +12,9 @@ detección de intenciones como respaldo.
   intercambios durante 30 minutos) y devuelve respuestas amables.
 - **Búsqueda en inventario**: consulta MySQL por FULLTEXT y como respaldo por
   LIKE. Los precios y el stock siempre vienen del inventario real, nunca de la IA.
+- **Búsqueda por pieza exacta**: conserva los términos que distinguen una pieza
+  completa de sus componentes (por ejemplo, meseta frente a buje de meseta) y
+  reemplaza las opciones anteriores cuando el cliente corrige la búsqueda.
 - **Flujo de pedidos por etapas**: selección → cantidad → identidad → método de
   entrega (Delivery Local / Envío Nacional) → confirmación → notificación a gerencia.
 - **Notificaciones a gerencia**: fichas de despacho y consultas de productos sin
