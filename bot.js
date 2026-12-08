@@ -696,6 +696,14 @@ function respuestaSaludo(nombre) {
            `Si no sabes algún dato, escríbeme los que tengas.`;
 }
 
+function esSaludoCliente(texto) {
+    const normalizado = normalizarFrase(texto);
+    return /^(?:buenos?\s+dias?|buenas?\s+tardes?|buenas?\s+noches?|hola+|hey+|buenas?|que\s+tal|como\s+esta(?:s)?|saludos?)$/i
+        .test(normalizado) ||
+        /^(?:buenos?\s+dias?|buenas?\s+tardes?|buenas?\s+noches?|hola+|hey+|buenas?|saludos?)\s+(?:hermano|amigo|amiga|senor|senora|cliente)(?:[,.! ]*)$/i
+        .test(normalizado);
+}
+
 function respuestaGracias() {
     return `¡Con gusto! 🙌 Cualquier cosa que necesites, aquí estamos.\n\n` +
            `Recuerda nuestro catálogo:\n${CONFIG.catalogo}`;
@@ -1860,9 +1868,6 @@ async function procesarMensaje(sock, msg) {
                 });
                 return;
             }
-            await sock.sendMessage(jid, {
-                text: `Entendí: “${texto}”`
-            });
         } catch (error) {
             console.error('No se pudo transcribir el audio:', error.message);
             await registrarErrorSinInterrumpir(jid, 'Audio_Transcripcion', error.message, error.stack);
@@ -2154,6 +2159,13 @@ async function procesarMensaje(sock, msg) {
                 text: 'No pude comunicar la consulta a ventas en este momento. Por favor, vuelve a intentarlo o contacta directamente a la tienda.'
             });
         }
+        return;
+    }
+
+    if (esSaludoCliente(texto) && !sesion) {
+        const respuesta = respuestaSaludo(pushName);
+        geminiService.guardarRespuesta(jid, respuesta);
+        await sock.sendMessage(jid, { text: respuesta });
         return;
     }
 
@@ -2541,5 +2553,6 @@ module.exports = {
     respuestaSeguimiento,
     detectarConsultaProductoRapida,
     limpiarTranscripcion,
+    esSaludoCliente,
     rastrearMensajesSalientes
 };

@@ -13,7 +13,8 @@ const {
     respuestaPedirProducto,
     rastrearMensajesSalientes,
     detectarConsultaProductoRapida,
-    limpiarTranscripcion
+    limpiarTranscripcion,
+    esSaludoCliente
 } = require('./bot');
 
 test('detects Cashea questions, opt-out requests, and sales hesitation', () => {
@@ -174,6 +175,13 @@ test('detects obvious product searches before calling Gemini', () => {
     assert.equal(detectarConsultaProductoRapida('Hola'), false);
     assert.equal(detectarConsultaProductoRapida('¿Cuál es la ubicación?'), false);
     assert.equal(detectarConsultaProductoRapida('¿Ya llegó mi pedido?'), false);
+});
+
+test('recognizes natural voice greetings as conversation greetings', () => {
+    assert.equal(esSaludoCliente('Buenos días'), true);
+    assert.equal(esSaludoCliente('Buenas tardes hermano'), true);
+    assert.equal(esSaludoCliente('Hola'), true);
+    assert.equal(esSaludoCliente('Mozo delantero Aveo'), false);
 });
 
 test('bot-generated outgoing messages do not activate human mode', async () => {
