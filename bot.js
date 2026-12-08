@@ -72,6 +72,7 @@ const ACCIONES_GEMINI = [
 
 const SYSTEM_PROMPT_GEMINI = `Eres el asistente virtual de Autorepuestos Sildemar, una tienda de repuestos para vehículos en Venezuela.
 Habla siempre en español, de forma amable, clara y breve.
+Cuando saludes, identifícate como la inteligencia artificial de Autorepuestos Sildemar. Para buscar un repuesto, solicita el nombre de la pieza y, si el cliente lo sabe, la marca, modelo y año del vehículo; también ayudan el código, la medida o el motor. Si falta información que pueda cambiar la compatibilidad, pregunta antes de asegurar que una pieza sirve.
 Horario: lunes a viernes de 8:00 am a 5:00 pm; sábados de 8:00 am a 1:00 pm.
 Ubicación: ${CONFIG.ubicacion}
 Catálogo: ${CONFIG.catalogo}
@@ -295,11 +296,13 @@ let pgPool;
 let activeSocket;
 let shuttingDown = false;
 let httpServer;
+let whatsappConectado = false;
 
 app.get('/', (req, res) => res.status(200).send('🤖 Bot Sildemar activo'));
-app.get('/health', (req, res) => res.status(pool ? 200 : 503).json({
-    status: pool ? 'ok' : 'degraded',
+app.get('/health', (req, res) => res.status(pool && whatsappConectado ? 200 : 503).json({
+    status: pool && whatsappConectado ? 'ok' : 'degraded',
     mysql: pool ? 'connected' : 'disconnected',
+    whatsapp: whatsappConectado ? 'connected' : 'disconnected',
     timestamp: new Date().toISOString(),
     uptime: process.uptime()
 }));
@@ -369,7 +372,8 @@ async function conectarBD() {
             'whatsapp_solicitudes',
             'whatsapp_notificaciones',
             'whatsapp_notificacion_mensajes',
-            'whatsapp_ia_feedback'
+            'whatsapp_ia_feedback',
+            'whatsapp_errores'
         ]) {
             const [tables] = await pool.execute(
                 `SELECT 1 FROM information_schema.TABLES
@@ -403,7 +407,7 @@ async function querySegura(sql, params = []) {
     } catch (err) {
         mysqlFallos++;
         console.error(`⚠️  Error MySQL (${mysqlFallos}/${MYSQL_MAX_FALLOS}):`, err.message);
-        await registrarError(pool, null, 'MySQL_Query', err.message, err.stack);
+        await registrarErrorSinInterrumpir(null, 'MySQL_Query', err.message, err.stack);
 
         if (mysqlFallos >= MYSQL_MAX_FALLOS) {
             console.log('🔄 Reiniciando pool MySQL...');
@@ -419,6 +423,14 @@ async function querySegura(sql, params = []) {
             mysqlFallos = 0;
         }
         throw err;
+    }
+}
+
+async function registrarErrorSinInterrumpir(jid, categoria, mensaje, stack) {
+    try {
+        await registrarError(pool, jid, categoria, mensaje, stack);
+    } catch (error) {
+        console.error('No se pudo persistir el error del bot:', error.message);
     }
 }
 
@@ -605,13 +617,15 @@ function respuestaUbicacion() {
 }
 
 function respuestaSaludo(nombre) {
-    return `¡Hola ${nombre}! 👋 Soy el asistente virtual de *${CONFIG.nombre}*.\n\n` +
-           `¿En qué te puedo ayudar? Puedes:\n\n` +
-           `🔧 *Buscar un repuesto* — solo dime el nombre y el carro\n` +
-           `   _Ej: "amortiguador corsa"_\n\n` +
-           `📍 *Ver nuestra ubicación* — escribe "ubicación"\n\n` +
-           `🛒 *Ver catálogo completo* — aquí:\n${CONFIG.catalogo}\n\n` +
-           `¿Qué necesitas?`;
+    return `¡Hola ${nombre}! 👋 Soy la asistente de inteligencia artificial de *${CONFIG.nombre}*.\n\n` +
+           `Puedo ayudarte a buscar repuestos en nuestro inventario. Para encontrar la opción correcta, envíame:\n` +
+           `• El nombre de la pieza.\n` +
+           `• Marca, modelo y año del vehículo.\n` +
+           `• Si lo tienes: motor, medida o código del repuesto.\n\n` +
+           `*Ejemplo:* “Busco un amortiguador delantero para Chevrolet Aveo 2012, motor 1.6”.\n` +
+           `Si no sabes algún dato, dime lo que tengas y te preguntaré lo necesario. La compatibilidad se confirma con los datos del inventario.\n\n` +
+           `📍 Ubicación: ${CONFIG.ubicacion}\n` +
+           `🛒 Catálogo: ${CONFIG.catalogo}`;
 }
 
 function respuestaGracias() {
@@ -627,8 +641,10 @@ function respuestaHorario() {
 }
 
 function respuestaPedirProducto() {
-    return `¡Claro! 😊 Dime qué repuesto buscas y para qué vehículo (marca, modelo y año, si lo sabes).\n\n` +
-           `Por ejemplo: _"¿Tienen amortiguador para Corsa 2008?"_`;
+    return `¡Claro! 😊 Para buscarlo mejor, escríbeme el *nombre del repuesto* y los datos del vehículo: *marca, modelo y año*.\n` +
+           `Si aplica, agrega también el motor, la medida o el código que aparece en la pieza.\n\n` +
+           `*Ejemplo:* _“Busco filtro de aceite para Toyota Corolla 2015, motor 1.8”_.\n` +
+           `Si no sabes todos los datos, envíame los que tengas.`;
 }
 
 // ============================================================
@@ -1057,6 +1073,63 @@ function extraerTexto(mensaje) {
         mensaje.listResponseMessage?.singleSelectReply?.selectedRowId ||
         mensaje.templateButtonReplyMessage?.selectedId ||
         '';
+}
+
+function rastrearMensajesSalientes(sock) {
+    const idsDelBot = new Set();
+    const textosDelBot = new Map();
+    const enviarOriginal = sock.sendMessage.bind(sock);
+
+    sock.sendMessage = async (jid, contenido, ...opciones) => {
+        const texto = typeof contenido?.text === 'string'
+            ? contenido.text
+            : extraerTexto(contenido || {});
+        const clave = texto ? `${jid}\u0000${texto}` : null;
+        const ahora = Date.now();
+        for (const [claveGuardada, enviadoEn] of textosDelBot) {
+            if (ahora - enviadoEn >= 10_000) textosDelBot.delete(claveGuardada);
+        }
+        if (clave) {
+            textosDelBot.set(clave, ahora);
+            if (textosDelBot.size > 1000) {
+                textosDelBot.delete(textosDelBot.keys().next().value);
+            }
+        }
+
+        try {
+            const resultado = await enviarOriginal(jid, contenido, ...opciones);
+            const id = resultado?.key?.id;
+            if (id) {
+                idsDelBot.add(id);
+                if (idsDelBot.size > 1000) idsDelBot.delete(idsDelBot.values().next().value);
+            }
+            return resultado;
+        } catch (error) {
+            if (clave) textosDelBot.delete(clave);
+            throw error;
+        }
+    };
+
+    return (msg) => {
+        const id = msg?.key?.id;
+        if (id && idsDelBot.has(id)) {
+            idsDelBot.delete(id);
+            const jid = msg?.key?.remoteJid;
+            const texto = extraerTexto(desenvolverMensaje(msg?.message || {}));
+            if (jid && texto) textosDelBot.delete(`${jid}\u0000${texto}`);
+            return true;
+        }
+
+        const jid = msg?.key?.remoteJid;
+        const texto = extraerTexto(desenvolverMensaje(msg?.message || {}));
+        if (!jid || !texto) return false;
+        const clave = `${jid}\u0000${texto}`;
+        const enviadoEn = textosDelBot.get(clave);
+        if (!enviadoEn) return false;
+
+        textosDelBot.delete(clave);
+        return Date.now() - enviadoEn < 10_000;
+    };
 }
 
 function desenvolverMensaje(mensaje) {
@@ -1890,7 +1963,7 @@ async function procesarMensaje(sock, msg) {
             decision = await geminiService.generarRespuesta(texto, jid);
         } catch (error) {
             console.warn('Gemini falló, usando lógica tradicional:', error.message);
-            await registrarError(pool, jid, 'Gemini_Error', error.message, error.stack);
+            await registrarErrorSinInterrumpir(jid, 'Gemini_Error', error.message, error.stack);
             decision = null;
         }
 
@@ -1903,7 +1976,7 @@ async function procesarMensaje(sock, msg) {
                 return;
             }
             if (decision.accion === 'saludo') {
-                const respuesta = decision.respuesta_texto || respuestaSaludo(pushName);
+                const respuesta = respuestaSaludo(pushName);
                 geminiService.guardarRespuesta(jid, respuesta);
                 await sock.sendMessage(jid, { text: respuesta });
                 return;
@@ -2097,6 +2170,7 @@ async function iniciarBot() {
         browser: ['Sildemar Bot', 'Chrome', '1.0.0']
     });
     activeSocket = sock;
+    const esMensajeEnviadoPorBot = rastrearMensajesSalientes(sock);
 
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
@@ -2107,6 +2181,7 @@ async function iniciarBot() {
         }
 
         if (connection === 'close') {
+            whatsappConectado = false;
             const shouldReconnect = !shuttingDown &&
                 lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
             console.log('⚠️  Conexión cerrada. Reconectando...', shouldReconnect);
@@ -2118,6 +2193,7 @@ async function iniciarBot() {
                 }, 3000);
             }
         } else if (connection === 'open') {
+            whatsappConectado = true;
             console.log('✅ ¡Bot conectado a WhatsApp!');
         }
     });
@@ -2130,7 +2206,9 @@ async function iniciarBot() {
         for (const msg of messages) {
             if (msg.key.fromMe && msg.key.remoteJid && !esMensajeDeGrupo(msg.key.remoteJid)) {
                 const jid = msg.key.remoteJid;
-                if (!esJidGerencia(jid, null) && !esJidDueno(jid, null)) {
+                if (!esMensajeEnviadoPorBot(msg) &&
+                    !esJidGerencia(jid, msg.key.remoteJidAlt) &&
+                    !esJidDueno(jid, msg.key.remoteJidAlt)) {
                     modoHumano.set(jid, { hasta: Date.now() + MODO_HUMANO_MS });
                     console.log(`👤 Modo humano activado para ${jid} por 10 minutos.`);
                 }
@@ -2142,7 +2220,7 @@ async function iniciarBot() {
             } catch (error) {
                 console.error('Error procesando mensaje entrante:', error);
                 const jid = msg?.key?.remoteJid;
-                await registrarError(pool, jid, 'ProcesarMensaje_Error', error.message, error.stack);
+                await registrarErrorSinInterrumpir(jid, 'ProcesarMensaje_Error', error.message, error.stack);
                 if (jid && !esMensajeDeGrupo(jid) && !esJidGerencia(jid, msg.key.remoteJidAlt)) {
                     try {
                         await sock.sendMessage(jid, {
@@ -2160,15 +2238,37 @@ async function iniciarBot() {
     return sock;
 }
 
+async function iniciarServiciosConReintento() {
+    let esperaMs = 3000;
+    while (!shuttingDown) {
+        try {
+            if (!pool) await conectarBD();
+            await iniciarBot();
+            return;
+        } catch (error) {
+            console.error(`No se pudo iniciar el bot. Reintento en ${esperaMs / 1000}s:`, error.message);
+            if (activeSocket) {
+                try {
+                    await activeSocket.end(error);
+                } catch (closeError) {
+                    console.error('No se pudo cerrar el socket fallido:', closeError.message);
+                }
+                activeSocket = null;
+            }
+            await new Promise((resolve) => setTimeout(resolve, esperaMs));
+            esperaMs = Math.min(esperaMs * 2, 60_000);
+        }
+    }
+}
+
 // ============================================================
 // ARRANQUE
 // ============================================================
 if (require.main === module) {
     iniciarServidor();
-    (async () => {
-        await conectarBD();
-        await iniciarBot();
-    })().catch(err => console.error('❌ Error fatal:', err));
+    iniciarServiciosConReintento().catch((error) => {
+        console.error('❌ Error fatal iniciando el bot:', error);
+    });
 }
 
 async function cerrarServicio(signal) {
@@ -2221,5 +2321,6 @@ module.exports = {
     respuestaGracias,
     respuestaHorario,
     respuestaPedirProducto,
-    respuestaSeguimiento
+    respuestaSeguimiento,
+    rastrearMensajesSalientes
 };

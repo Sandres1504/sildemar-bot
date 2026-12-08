@@ -22,6 +22,8 @@ detección de intenciones como respaldo.
 - **Corrección supervisada de IA**: el dueño puede registrar categorías de error
   para reforzar las instrucciones de Gemini. Solo se guardan categorías y
   contadores; no se guardan conversaciones ni datos de clientes para este fin.
+- **Bienvenida guiada**: se identifica como IA y explica cómo pedir un repuesto
+  con marca, modelo, año y, cuando aplique, motor, medida o código.
 - **Filtros de mensajes**: ignora grupos, listas de precios, mensajes vacíos y
   mensajes propios del negocio.
 
@@ -64,13 +66,15 @@ detección de intenciones como respaldo.
 
 ### Preparación de MySQL
 
-Al iniciar, el bot crea las tablas auxiliares `whatsapp_solicitudes` y
-`whatsapp_notificaciones`, `whatsapp_notificacion_mensajes` y
-`whatsapp_ia_feedback` si no existen. El usuario MySQL de Render necesita
+Al iniciar, el bot crea las tablas auxiliares de WhatsApp, incluidos los
+registros de correcciones supervisadas y errores, si no existen. El usuario
+MySQL de Render necesita
 permiso `CREATE` en la base de datos. Si la política de cPanel no permite ese
 permiso, un administrador puede importar
 [`../backend/sql/whatsapp_integration.sql`](../backend/sql/whatsapp_integration.sql)
-una vez; luego el bot solo necesita permisos de lectura/escritura habituales.
+una vez; también debe crear las tablas auxiliares que declara
+`asegurarTablasWhatsApp` en `whatsapp-service.js`. Luego el bot solo necesita
+permisos de lectura/escritura habituales.
 
 El usuario MySQL también necesita lectura/escritura sobre las tablas de
 inventario, clientes y solicitudes, y lectura sobre `information_schema`.
@@ -83,6 +87,8 @@ En la sección **Environment** del servicio:
   clave expuesta).
 - Configura `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` y
   `DATABASE_URL`.
+- Configura `OWNER_PHONE` con el número del dueño en formato internacional para
+  habilitar los comandos de administración.
 - Render asigna `PORT` automáticamente; no lo configures manualmente.
 
 Después de guardar, haz un **Manual Deploy** o espera al redeploy automático.
