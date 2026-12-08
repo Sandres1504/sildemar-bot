@@ -25,7 +25,12 @@ detección de intenciones como respaldo.
 - **Bienvenida guiada**: se identifica como IA y explica cómo pedir un repuesto
   con una frase natural como `Mozo delantero Aveo`.
 - **Notas de voz**: descarga y transcribe audios con Gemini; luego procesa la
-  transcripción como si hubiera sido escrita.
+  transcripción por el mismo flujo de mensajes escritos. Puede atender búsquedas,
+  precios, disponibilidad, selección, cantidades, ubicación y otras consultas
+  reconocidas. Si falla la transcripción, solicita repetir el audio o escribirlo.
+- **Atención durante un pedido**: contesta preguntas de ubicación, horario,
+  catálogo y contacto sin borrar el pedido pendiente; entiende cantidades
+  expresadas en voz o texto, incluso junto con una pregunta de ubicación.
 - **Búsqueda rápida**: las consultas claras de repuestos se buscan directamente
   en el inventario antes de consultar a Gemini, y usan una búsqueda amplia si
   la coincidencia estricta no encuentra resultados.
