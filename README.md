@@ -7,9 +7,10 @@ detección de intenciones como respaldo.
 
 ## Características
 
-- **IA conversacional** con Google Gemini 2.5 Flash: interpreta el lenguaje
+- **IA conversacional** con Google Gemini 2.5 Flash Lite: interpreta el lenguaje
   natural del cliente, mantiene contexto por número de WhatsApp (hasta 10
-  intercambios durante 30 minutos) y devuelve respuestas amables.
+  intercambios durante 2 horas) y devuelve respuestas amables. Su primera
+  respuesta saluda y se presenta como la inteligencia artificial de la tienda.
 - **Búsqueda en inventario**: consulta MySQL por FULLTEXT y como respaldo por
   LIKE. Los precios y el stock siempre vienen del inventario real, nunca de la IA.
 - **Búsqueda por pieza exacta**: conserva los términos que distinguen una pieza
@@ -74,6 +75,7 @@ detección de intenciones como respaldo.
 | `DB_PASSWORD` | Contraseña MySQL |
 | `DATABASE_URL` | PostgreSQL de Supabase usado para persistir la sesión de Baileys |
 | `GEMINI_API_KEY` | API key de Google AI Studio (Gemini) |
+| `GEMINI_MODEL` | Modelo opcional; por defecto `gemini-2.5-flash-lite` |
 | `GERENTE_DELIVERY_PHONE` | Contacto de despacho local |
 | `GERENTE_SHIPPING_PHONE` | Contacto de envíos nacionales |
 | `OWNER_PHONE` | Número del dueño con código de país; habilita los comandos administrativos |

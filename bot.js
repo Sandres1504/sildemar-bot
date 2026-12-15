@@ -115,10 +115,10 @@ const genAI = process.env.GEMINI_API_KEY
     ? new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
     : null;
 const CONFIGURACION_GEMINI = {
-    model: 'gemini-3.5-flash-lite',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
     generationConfig: {
-        temperature: 0.2,
-        maxOutputTokens: 512,
+        temperature: 0.1,
+        maxOutputTokens: 300,
         responseMimeType: 'application/json',
         responseSchema: {
             type: SchemaType.OBJECT,
@@ -142,9 +142,40 @@ function crearModeloGemini(feedback = []) {
 
 const model = crearModeloGemini();
 
+const MEMORIA_CONVERSACION_MS = 2 * 60 * 60 * 1000;
+
+function normalizarDecisionGemini(respuesta) {
+    if (!respuesta || !ACCIONES_GEMINI.includes(respuesta.accion)
+        || typeof respuesta.respuesta_texto !== 'string') {
+        throw new Error('Gemini devolvió una respuesta con formato inválido');
+    }
+
+    if (respuesta.accion === 'buscar_producto') {
+        const producto = typeof respuesta.producto === 'string'
+            ? respuesta.producto.trim().replace(/\s+/g, ' ').slice(0, 200)
+            : '';
+        const vehiculo = typeof respuesta.vehiculo === 'string'
+            ? respuesta.vehiculo.trim().replace(/\s+/g, ' ').slice(0, 200)
+            : '';
+        return {
+            accion: 'buscar_producto',
+            respuesta_texto: '',
+            producto,
+            vehiculo
+        };
+    }
+
+    return {
+        accion: respuesta.accion,
+        respuesta_texto: respuesta.respuesta_texto.trim().slice(0, 1500),
+        producto: '',
+        vehiculo: ''
+    };
+}
+
 class GeminiService {
     constructor(generativeModel, {
-        ttl = 30 * 60 * 1000,
+        ttl = MEMORIA_CONVERSACION_MS,
         maxMessages = 20,
         modelProvider = null
     } = {}) {
@@ -192,7 +223,7 @@ class GeminiService {
             try {
                 const modelo = genAI
                     ? genAI.getGenerativeModel({
-                        model: 'gemini-3.5-flash-lite',
+                        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
                         systemInstruction: 'Eres un transcriptor. Transcribe únicamente el español hablado en el audio. No clasifiques ni inventes datos.',
                         generationConfig: {
                             temperature: 0,
@@ -285,17 +316,7 @@ class GeminiService {
                     throw new Error('Gemini devolvió una respuesta JSON inválida');
                 }
 
-                if (!respuesta || !ACCIONES_GEMINI.includes(respuesta.accion)
-                    || typeof respuesta.respuesta_texto !== 'string') {
-                    throw new Error('Gemini devolvió una respuesta con formato inválido');
-                }
-
-                return {
-                    accion: respuesta.accion,
-                    respuesta_texto: respuesta.respuesta_texto.slice(0, 1500),
-                    producto: typeof respuesta.producto === 'string' ? respuesta.producto.slice(0, 200) : '',
-                    vehiculo: typeof respuesta.vehiculo === 'string' ? respuesta.vehiculo.slice(0, 200) : ''
-                };
+                return normalizarDecisionGemini(respuesta);
             } catch (error) {
                 ultimoError = error;
                 const status = Number(error?.status || error?.statusCode || error?.response?.status);
@@ -325,7 +346,42 @@ const geminiService = new GeminiService(model, {
 // MEMORIA DE CONVERSACIÓN POR USUARIO
 // ============================================================
 const userSessions = new Map();
-const SESSION_TTL = 30 * 60 * 1000; // 30 minutos
+const SESSION_TTL = MEMORIA_CONVERSACION_MS;
+const saludosIniciales = new Map();
+
+function crearSocketConSaludoInicial(sock, jid, saludos, reloj = Date.now) {
+    return new Proxy(sock, {
+        get(target, propiedad) {
+            if (propiedad !== 'sendMessage') {
+                const valor = Reflect.get(target, propiedad, target);
+                return typeof valor === 'function' ? valor.bind(target) : valor;
+            }
+
+            return async (destino, contenido, ...argumentos) => {
+                const ahora = reloj();
+                for (const [cliente, expira] of saludos) {
+                    if (expira <= ahora) saludos.delete(cliente);
+                }
+
+                if (destino !== jid || typeof contenido?.text !== 'string') {
+                    return target.sendMessage.call(target, destino, contenido, ...argumentos);
+                }
+
+                if (saludos.has(jid)) {
+                    saludos.set(jid, ahora + MEMORIA_CONVERSACION_MS);
+                    return target.sendMessage.call(target, destino, contenido, ...argumentos);
+                }
+
+                const yaSePresento = /inteligencia artificial/i.test(contenido.text);
+                const texto = yaSePresento
+                    ? contenido.text
+                    : `¡Hola! Soy la inteligencia artificial de *Autorepuestos ${CONFIG.nombre}*.\n\n${contenido.text}`;
+                saludos.set(jid, ahora + MEMORIA_CONVERSACION_MS);
+                return target.sendMessage.call(target, destino, { ...contenido, text: texto }, ...argumentos);
+            };
+        }
+    });
+}
 
 const modoHumano = new Map();
 const MODO_HUMANO_MS = 10 * 60 * 1000; // 10 minutos de pausa
@@ -875,7 +931,9 @@ function detectarConsultaProductoRapida(texto) {
         'arranque', 'radiador', 'termostato', 'sensor', 'reten', 'rodamiento',
         'empacadura', 'junta', 'eje', 'cruceta', 'brazo', 'rotula', 'terminal',
         'bomba', 'motor', 'carburador', 'guaya', 'suspension', 'manguera',
-        'kit', 'repuesto', 'pieza', 'meseta', 'muñon', 'munon'
+        'kit', 'repuesto', 'pieza', 'meseta', 'muñon', 'munon', 'mozo',
+        'bandeja', 'axial', 'tripoide', 'homocinetica', 'homocinética',
+        'bomper', 'parachoque', 'soporte', 'prensa', 'crochet'
     ];
     if (repuestos.some((repuesto) => normalizado.includes(repuesto))) return true;
 
@@ -1996,6 +2054,11 @@ async function procesarMensaje(sock, msg) {
     let texto = extraerTexto(mensaje);
     const ubicacion = extraerUbicacion(msg.message);
     const jidAlternativo = msg.key.remoteJidAlt;
+    const pushName = (msg.pushName || 'Cliente').trim();
+
+    if (!esJidGerencia(jid, jidAlternativo) && !esJidDueno(jid, jidAlternativo)) {
+        sock = crearSocketConSaludoInicial(sock, jid, saludosIniciales);
+    }
 
     if (mensaje?.audioMessage) {
         try {
@@ -2161,7 +2224,6 @@ async function procesarMensaje(sock, msg) {
         return;
     }
 
-    const pushName = (msg.pushName || 'Cliente').trim();
     const sesion = obtenerSesion(jid);
     if (sesion && texto.trim().toLowerCase() === 'cancelar') {
         limpiarSesion(jid);
@@ -2445,8 +2507,8 @@ async function procesarMensaje(sock, msg) {
             console.log(`🧠 Gemini devolvió:`, JSON.stringify(decision));
 
             if (decision.accion === 'ubicacion') {
-                geminiService.guardarRespuesta(jid, decision.respuesta_texto);
-                await sock.sendMessage(jid, { text: decision.respuesta_texto || respuestaUbicacion() });
+                geminiService.guardarRespuesta(jid, respuestaUbicacion());
+                await sock.sendMessage(jid, { text: respuestaUbicacion() });
                 return;
             }
             if (decision.accion === 'saludo') {
@@ -2456,7 +2518,7 @@ async function procesarMensaje(sock, msg) {
                 return;
             }
             if (decision.accion === 'agradecimiento') {
-                const respuesta = decision.respuesta_texto || respuestaGracias();
+                const respuesta = respuestaGracias();
                 geminiService.guardarRespuesta(jid, respuesta);
                 await sock.sendMessage(jid, { text: respuesta });
                 return;
@@ -2490,6 +2552,12 @@ async function procesarMensaje(sock, msg) {
                 return;
             }
             if (decision.accion === 'buscar_producto') {
+                if (!decision.producto.trim()) {
+                    const respuesta = respuestaPedirProducto();
+                    geminiService.guardarRespuesta(jid, respuesta);
+                    await sock.sendMessage(jid, { text: respuesta });
+                    return;
+                }
                 if (sesion?.etapa === 'cantidad' && extraerCantidadSolicitada(texto) === null) {
                     await sock.sendMessage(jid, {
                         text: 'Primero dime cuántas unidades deseas del producto elegido. Después puedes agregar otro repuesto al pedido.'
@@ -2560,7 +2628,9 @@ async function procesarMensaje(sock, msg) {
                 return;
             }
 
-            const respuesta = decision.respuesta_texto || respuestaPedirProducto();
+            const respuesta = decision.accion === 'conversacion_general'
+                ? respuestaPedirProducto()
+                : (decision.respuesta_texto || respuestaPedirProducto());
             geminiService.guardarRespuesta(jid, respuesta);
             await sock.sendMessage(jid, { text: respuesta });
             return;
@@ -2790,6 +2860,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 module.exports = {
     GeminiService,
     construirPromptGemini,
+    normalizarDecisionGemini,
+    crearSocketConSaludoInicial,
     respuestaErrorGemini,
     prepararConsultaProducto,
     filtrarProductosPorConsulta,
