@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const {
     GeminiService,
     construirPromptGemini,
+    normalizarDecisionGemini,
+    crearSocketConSaludoInicial,
     respuestaErrorGemini,
     prepararConsultaProducto,
     filtrarProductosPorConsulta,
@@ -94,6 +96,37 @@ test('Gemini service rejects malformed responses and reports rate limits politel
     assert.match(respuestaErrorGemini({ status: 429 }), /muchas consultas/i);
 });
 
+test('normalizes Gemini decisions and rejects unsafe search payloads', () => {
+    assert.deepEqual(normalizarDecisionGemini({
+        accion: 'buscar_producto',
+        respuesta_texto: 'texto que no debe usarse',
+        producto: '  filtro   aceite ',
+        vehiculo: ' Toyota   Corolla '
+    }), {
+        accion: 'buscar_producto',
+        respuesta_texto: '',
+        producto: 'filtro aceite',
+        vehiculo: 'Toyota Corolla'
+    });
+
+    assert.deepEqual(normalizarDecisionGemini({
+        accion: 'conversacion_general',
+        respuesta_texto: '  Necesito más contexto.  ',
+        producto: 'dato ajeno',
+        vehiculo: 'dato ajeno'
+    }), {
+        accion: 'conversacion_general',
+        respuesta_texto: 'Necesito más contexto.',
+        producto: '',
+        vehiculo: ''
+    });
+
+    assert.throws(
+        () => normalizarDecisionGemini({ accion: 'inventar', respuesta_texto: 'hola' }),
+        /formato inválido/
+    );
+});
+
 test('Gemini service isolates clients and limits history to ten exchanges', async () => {
     const fakeModel = {
         async generateContent() {
@@ -123,6 +156,51 @@ test('Gemini service isolates clients and limits history to ten exchanges', asyn
         new GeminiService(null).generarRespuesta('Hola', 'cliente-3'),
         { code: 'GEMINI_API_KEY_MISSING' }
     );
+});
+
+test('keeps conversation memory for two hours by default', () => {
+    const service = new GeminiService({});
+    assert.equal(service.ttl, 2 * 60 * 60 * 1000);
+});
+
+test('greets and introduces itself on the first customer reply only', async () => {
+    const sent = [];
+    const saludos = new Map();
+    let ahora = 1_000;
+    const socket = crearSocketConSaludoInicial({
+        async sendMessage(jid, content) {
+            sent.push({ jid, content });
+            return { key: { id: String(sent.length) } };
+        }
+    }, 'cliente@s.whatsapp.net', saludos, () => ahora);
+
+    await socket.sendMessage('cliente@s.whatsapp.net', { text: 'Encontré estas opciones.' });
+    await socket.sendMessage('cliente@s.whatsapp.net', { text: '¿Cuál te interesa?' });
+    await socket.sendMessage('gerencia@s.whatsapp.net', { text: 'Consulta nueva.' });
+
+    assert.match(sent[0].content.text, /¡Hola! Soy la inteligencia artificial de \*Autorepuestos Sildemar\*/);
+    assert.match(sent[0].content.text, /Encontré estas opciones/);
+    assert.equal(sent[1].content.text, '¿Cuál te interesa?');
+    assert.equal(sent[2].content.text, 'Consulta nueva.');
+
+    ahora += 2 * 60 * 60 * 1000 + 1;
+    await socket.sendMessage('cliente@s.whatsapp.net', { text: '¿Tienen otro modelo?' });
+    assert.match(sent[3].content.text, /¡Hola! Soy la inteligencia artificial/);
+});
+
+test('does not duplicate a greeting that already introduces the bot', async () => {
+    let sent;
+    const socket = crearSocketConSaludoInicial({
+        async sendMessage(jid, content) {
+            sent = content.text;
+        }
+    }, 'cliente@s.whatsapp.net', new Map(), () => 1);
+
+    await socket.sendMessage('cliente@s.whatsapp.net', {
+        text: respuestaSaludo('Ana')
+    });
+
+    assert.equal((sent.match(/inteligencia artificial/gi) || []).length, 1);
 });
 
 test('removes conversational wording while retaining the requested part and vehicle', () => {
@@ -243,6 +321,8 @@ test('retries temporary audio transcription failures', async () => {
 test('detects obvious product searches before calling Gemini', () => {
     assert.equal(detectarConsultaProductoRapida('Necesito un filtro de aceite'), true);
     assert.equal(detectarConsultaProductoRapida('Busco amortiguador para Aveo 2012'), true);
+    assert.equal(detectarConsultaProductoRapida('Necesito un mozo delantero para Aveo'), true);
+    assert.equal(detectarConsultaProductoRapida('Busco una homocinética'), true);
     assert.equal(detectarConsultaProductoRapida('Hola'), false);
     assert.equal(detectarConsultaProductoRapida('¿Cuál es la ubicación?'), false);
     assert.equal(detectarConsultaProductoRapida('¿Ya llegó mi pedido?'), false);
