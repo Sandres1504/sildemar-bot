@@ -1,0 +1,15 @@
+{
+  "name": "hello-world-workflow",
+  "version": "1.0.0",
+  "description": "Hello World - Render Workflows (TypeScript)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@renderinc/sdk": "1.15.0"
+  },
+  "devDependencies": {
+    "tsx": "4.23.15"
+  }
+}
