@@ -954,7 +954,7 @@ function prepararConsultaProducto(texto) {
         'VENDEN', 'ALGUN', 'ALGUNA', 'ALGUNO', 'QUISIERA', 'SABER', 'INFORMACION', 'TIPO',
         'SOLO', 'SOLAMENTE', 'UNICAMENTE', 'MISMO', 'MISMA', 'ESO', 'ESE', 'ESA'
     ]);
-    const limpio = limpiarTexto(texto).toUpperCase();
+    const limpio = sinAcentos(limpiarTexto(texto)).toUpperCase();
     const normalizado = limpio
         .replace(/(\d+)([A-Z]{3,})/g, '$1 $2')
         .replace(/([A-Z]{3,})(\d+)/g, '$1 $2');
@@ -962,8 +962,7 @@ function prepararConsultaProducto(texto) {
 }
 
 function filtrarProductosPorConsulta(productos, productoSolicitado, vehiculoSolicitado) {
-    const palabrasVehiculo = prepararConsultaProducto(vehiculoSolicitado)
-        .filter(palabra => !esAnioVehiculo(palabra));
+    const palabrasVehiculo = prepararConsultaProducto(vehiculoSolicitado);
     const palabrasProducto = prepararConsultaProducto(productoSolicitado)
         .filter(palabra => !palabrasVehiculo.includes(palabra) && !esAnioVehiculo(palabra));
 
@@ -977,7 +976,8 @@ function filtrarProductosPorConsulta(productos, productoSolicitado, vehiculoSoli
         ].filter(Boolean).join(' ')).toUpperCase();
         const textoVehiculo = sinAcentos([
             producto.marca_carro,
-            producto.modelo_vehiculo
+            producto.modelo_vehiculo,
+            producto.ano
         ].filter(Boolean).join(' ')).toUpperCase();
 
         const coincideRepuesto = palabrasProducto.every(palabra =>
@@ -1319,7 +1319,12 @@ async function buscarProductos(mensajeCliente, detalleConsulta = null) {
             parametrosAmplios
         );
 
-        const clasificados = filtrarComponentesNoSolicitados(candidatosAmplios, palabrasProducto)
+        const candidatosCoincidentes = filtrarProductosPorConsulta(
+            candidatosAmplios,
+            textoProducto,
+            textoVehiculo
+        );
+        const clasificados = filtrarComponentesNoSolicitados(candidatosCoincidentes, palabrasProducto)
             .map(producto => ({
                 producto,
                 puntos: puntuarProducto(producto, palabrasProducto, palabrasVehiculo, false)
@@ -1349,7 +1354,7 @@ async function obtenerTasa() {
 // ============================================================
 // FORMATEAR RESPUESTA
 // ============================================================
-function formatearProductos(productos, tasa) {
+function formatearProductos(productos, tasa, encabezado = null) {
     if (productos.length === 0) {
         return `no encontré ese repuesto en el inventario 🤔\n\n` +
                `Te invito a revisar nuestro catálogo completo:\n\n` +
@@ -1357,7 +1362,8 @@ function formatearProductos(productos, tasa) {
                `Si lo ves por ahí, escríbenos y lo separamos 😉`;
     }
 
-    let texto = `¡Sí tenemos! 🙌 Aquí te muestro ${productos.length} opción(es):\n\n`;
+    let texto = encabezado || `¡Sí tenemos! 🙌 Aquí te muestro ${productos.length} opción(es):`;
+    texto += '\n\n';
 
     productos.forEach((p, i) => {
         const precioBs = (parseFloat(p.precio) * tasa).toFixed(2);
@@ -2587,7 +2593,10 @@ async function procesarMensaje(sock, msg) {
                 const tasa = await obtenerTasa();
                 
                 if (todosLosProductos.length > 0) {
-                    const respuesta = formatearProductos(todosLosProductos, tasa);
+                    const encabezado = consultasSinResultados.length > 0
+                        ? 'Encontré opciones en inventario para parte de tu solicitud:'
+                        : null;
+                    const respuesta = formatearProductos(todosLosProductos, tasa, encabezado);
                     geminiService.guardarRespuesta(jid, respuesta);
                     
                     if (consultasSinResultados.length > 0) {

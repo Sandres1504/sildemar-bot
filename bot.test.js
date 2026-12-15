@@ -232,6 +232,61 @@ test('does not present meseta bushings or muñones as the complete meseta', () =
     );
 });
 
+test('requires every requested part and vehicle term in inventory matches', () => {
+    const inventory = [
+        {
+            nombre_producto: 'SENSOR MAF ACCENT',
+            marca_carro: 'HYUNDAI',
+            modelo_vehiculo: 'ACCENT',
+            ano: '2015'
+        },
+        {
+            nombre_producto: 'ROLINERA DELANTERA ACCENT',
+            marca_carro: 'HYUNDAI',
+            modelo_vehiculo: 'ACCENT',
+            ano: '2015'
+        },
+        {
+            nombre_producto: 'BASE MOTOR DELANTERA AUTOMATICO ACCENT',
+            marca_carro: 'HYUNDAI',
+            modelo_vehiculo: 'ACCENT',
+            ano: '2015'
+        },
+        {
+            nombre_producto: 'SENSOR ACCENT',
+            marca_carro: 'HYUNDAI',
+            modelo_vehiculo: 'ACCENT',
+            ano: '2015'
+        },
+        {
+            nombre_producto: 'ROLINERA DELANTERA AVEO',
+            marca_carro: 'CHEVROLET',
+            modelo_vehiculo: 'AVEO',
+            ano: '2015'
+        }
+    ];
+
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'sensor maf', 'Hyundai Accent'),
+        [inventory[0]]
+    );
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'rolinera delantera', 'Hyundai Accent'),
+        [inventory[1]]
+    );
+    assert.deepEqual(
+        filtrarProductosPorConsulta(inventory, 'sensor maf', 'Hyundai Accent 2014'),
+        []
+    );
+});
+
+test('normalizes accented Spanish words before building inventory search tokens', () => {
+    assert.deepEqual(
+        prepararConsultaProducto('Tendrán sensor MAF para Hyundai Accent'),
+        ['SENSOR', 'MAF', 'HYUNDAI', 'ACCENT']
+    );
+});
+
 test('extracts a corrected product request instead of reusing the previous option', () => {
     assert.equal(extraerConsultaCorregida('Solo la meseta'), 'meseta');
     assert.equal(extraerConsultaCorregida('Quiero solo la meseta completa Aveo'), 'meseta completa Aveo');
